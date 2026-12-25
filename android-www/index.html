@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Karya Nirvahak</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: linear-gradient(135deg, #0f172a, #1e3a8a);
+        color: #fff;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .card {
+        width: 100%;
+        max-width: 400px;
+        background: rgba(255, 255, 255, 0.1);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 24px;
+        padding: 24px;
+        text-align: center;
+      }
+      .logo {
+        width: 64px;
+        height: 64px;
+        margin: 0 auto 14px;
+        border-radius: 18px;
+        background: linear-gradient(135deg, #2563eb, #7c3aed);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 900;
+        font-size: 24px;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 12px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        background: rgba(15, 23, 42, 0.7);
+        color: #fff;
+        margin: 10px 0;
+        font-size: 14px;
+      }
+      button {
+        width: 100%;
+        padding: 12px;
+        border-radius: 12px;
+        border: 0;
+        background: #2563eb;
+        color: #fff;
+        font-weight: 700;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      .muted {
+        font-size: 12px;
+        color: #cbd5e1;
+        margin-top: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img src="./logo.jpg" alt="Karya Nirvahak" class="logo" style="object-fit: cover; background: #fff; padding: 2px;" />
+      <h2 style="margin: 0 0 6px">Karya Nirvahak</h2>
+      <p id="status" class="muted">Connecting to Karya Nirvahak Marketplace...</p>
+      <div id="manual" style="display: none; margin-top: 14px">
+        <input id="serverInput" type="url" placeholder="http://10.79.166.95:3000" />
+        <button id="connectBtn" type="button">Connect to Server</button>
+        <p class="muted">
+          Use your PC LAN IP (same Wi-Fi), <code>http://10.0.2.2:3000</code> (Emulator), or your deployed HTTPS URL.
+        </p>
+      </div>
+    </div>
+    <script>
+      (async function () {
+        var statusEl = document.getElementById('status');
+        var manualEl = document.getElementById('manual');
+        var inputEl = document.getElementById('serverInput');
+        var btnEl = document.getElementById('connectBtn');
+        var saved = '';
+        try { saved = localStorage.getItem('kn_server_url') || ''; } catch (e) {}
+
+        var candidates = [
+          saved,
+          'http://10.79.166.95:3000',
+          'http://10.0.2.2:3000',
+          'http://localhost:3000'
+        ].filter(Boolean);
+
+        async function tryConnect(url) {
+          var clean = url.replace(/\/+$/, '');
+          try {
+            var ctrl = new AbortController();
+            var tid = setTimeout(function () { ctrl.abort(); }, 2500);
+            var res = await fetch(clean + '/api/firebase', { signal: ctrl.signal });
+            clearTimeout(tid);
+            if (res.ok) {
+              try { localStorage.setItem('kn_server_url', clean); } catch (e) {}
+              window.location.replace(clean);
+              return true;
+            }
+          } catch (e) {}
+          return false;
+        }
+
+        for (var i = 0; i < candidates.length; i++) {
+          statusEl.textContent = 'Connecting to ' + candidates[i] + '...';
+          if (await tryConnect(candidates[i])) return;
+        }
+
+        statusEl.textContent = 'Could not reach the local server automatically.';
+        inputEl.value = saved || 'http://10.79.166.95:3000';
+        manualEl.style.display = 'block';
+        btnEl.onclick = async function () {
+          statusEl.textContent = 'Connecting to ' + inputEl.value + '...';
+          var ok = await tryConnect(inputEl.value.trim());
+          if (!ok) {
+            statusEl.textContent = 'Server unreachable. Ensure Karya Nirvahak is running on port 3000.';
+          }
+        };
+      })();
+    </script>
+  </body>
+</html>

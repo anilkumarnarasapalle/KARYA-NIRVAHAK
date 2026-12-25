@@ -1,0 +1,90 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getDb } from '@/database/db';
+import { flushFirestoreOutbox } from '@/database/firebaseSync';
+import { ensureSeeded } from '@/database/seed';
+import { syncFirebaseAuthAccount } from '@/lib/firebase';
+import { getCurrentUser, checkRateLimit, hashPassword, logAudit, mapUserRow, SESSION_COOKIE_NAME, signSessionToken } from '@/services/auth';
+import { dispatchUserNotification } from '@/services/notifications';
+import { resolveLocationQuery } from '@/services/location';
+import { generateId } from '@/utils/format';
+
+export async function POST(req: NextRequest) {
+  ensureSeeded();
+  const ip = req.headers.get('x-forwarded-for') || 'local';
+  if (!checkRateLimit(`signup:${ip}`, 20, 60_000)) {
+    return NextResponse.json({ error: 'Too many signup attempts. Please wait a minute.' }, { status: 429 });
+  }
+
+  try {
+    const body = await req.json();
+    const name = String(body.name || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const phone = String(body.phone || '').trim();
+    const password = String(body.password || '');
+    const role = body.role === 'vendor' ? 'vendor' : 'customer';
+    const address = String(body.address || '').trim();
+    const city = String(body.city || 'Tirupati').trim();
+    const area = String(body.area || 'Korlagunta').trim();
+    const pincode = String(body.pincode || '517501').trim();
+
+    if (!name || name.length < 2) {
+      return NextResponse.json({ error: 'Please enter your full name.' }, { status: 400 });
+    }
+    if ((!email || !email.includes('@')) && (!phone || phone.length < 8)) {
+      return NextResponse.json({ error: 'Provide a valid email or phone number.' }, { status: 400 });
+    }
+    if (password.length < 6) {
+      return NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 });
+    }
+
+    const db = getDb();
+    const normalizedEmail = email || `${phone.replace(/\D/g, '')}@phone.karyanirvahak.in`;
+    const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
+    if (exists) {
+      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
+    }
+
+    const resolved = resolveLocationQuery(pincode) || resolveLocationQuery(city);
+    const lat = Number(body.lat) || resolved?.lat || 13.6288;
+    const lng = Number(body.lng) || resolved?.lng || 79.4192;
+
+    const userId = generateId('usr');
+    const passwordHash = await hashPassword(password);
+    const firebaseUid = await syncFirebaseAuthAccount(normalizedEmail, password, name);
+
+    db.prepare(
+      `INSERT INTO users (id, name, email, phone, password_hash, role, address, city, area, pincode, lat, lng, firebase_uid, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
+    ).run(userId, name, normalizedEmail, phone || '9000000000', passwordHash, role, address, city, area, pincode, lat, lng, firebaseUid);
+
+    await dispatchUserNotification({
+      userId,
+      title: 'Welcome to Karya Nirvahak!',
+      message:
+        role === 'vendor'
+          ? 'Your Business Owner account is ready. Complete your shop registration from the Vendor Dashboard to start receiving bookings.'
+          : 'Your Karya Nirvahak account is ready. Discover nearby rental shops, function halls, catering, and photo studios.',
+      type: 'system',
+      link: role === 'vendor' ? '/vendor' : '/explore',
+    });
+
+    logAudit(userId, role, 'USER_SIGNUP', 'user', userId, `Registered as ${role} (${normalizedEmail})`);
+    await flushFirestoreOutbox();
+
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
+    const user = mapUserRow(row);
+    const token = await signSessionToken({ userId: user.id, role: user.role });
+
+    const res = NextResponse.json({ user }, { status: 201 });
+    res.cookies.set(SESSION_COOKIE_NAME, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 7,
+    });
+    return res;
+  } catch (err) {
+    console.error('Signup error:', err);
+    return NextResponse.json({ error: 'Failed to create account.' }, { status: 500 });
+  }
+}

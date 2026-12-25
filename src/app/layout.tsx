@@ -1,0 +1,28 @@
+import type { Metadata } from 'next';
+import './globals.css';
+import { AppProvider } from '@/components/AppProvider';
+import { Navbar } from '@/components/Navbar';
+
+export const metadata: Metadata = {
+  title: 'Karya Nirvahak — Rent Event Supplies Nearby | Tents, Chairs, Decor, Sound & Catering',
+  description:
+    'Karya Nirvahak local event rental marketplace. Discover verified rental shops near you, check live date availability, customize measurements, pay advance, and track delivery & return.',
+  manifest: '/manifest.json',
+  icons: {
+    icon: '/logo.jpg',
+    apple: '/logo.jpg',
+  },
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body className="min-h-screen antialiased pb-20 md:pb-8">
+        <AppProvider>
+          <Navbar />
+          <main>{children}</main>
+        </AppProvider>
+      </body>
+    </html>
+  );
+}
