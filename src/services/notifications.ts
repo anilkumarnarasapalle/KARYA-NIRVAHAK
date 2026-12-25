@@ -55,7 +55,48 @@ export async function sendEmailNotification(params: {
   const smtpPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '';
   const smtpHost = process.env.SMTP_HOST || (smtpUser ? 'smtp.gmail.com' : '');
   const smtpPort = Number(process.env.SMTP_PORT || 587);
-  const fromAddr = process.env.SMTP_FROM || (smtpUser ? `"Karya Nirvahak" <${smtpUser}>` : '"Karya Nirvahak" <noreply@karyanirvahak.in>');
+  const rawFrom = process.env.SMTP_FROM || '';
+  const fromAddr =
+    smtpUser && (!rawFrom || (smtpHost.includes('gmail') && rawFrom.includes('@karyanirvahak.in')))
+      ? `"Karya Nirvahak" <${smtpUser}>`
+      : rawFrom || `"Karya Nirvahak" <${smtpUser || 'noreply@karyanirvahak.in'}>`;
+
+  const resendKey = process.env.RESEND_API_KEY || '';
+  if (resendKey && (!smtpUser || !smtpPass)) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: rawFrom || 'Karya Nirvahak <onboarding@resend.dev>',
+          to: [params.to],
+          subject: params.subject,
+          text: params.text,
+          html: params.html || `<div style="font-family:sans-serif;line-height:1.5"><h3>${params.subject}</h3><p>${params.text}</p></div>`,
+        }),
+      });
+      const d = (await res.json()) as { id?: string; message?: string };
+      if (!res.ok) {
+        return {
+          provider: 'resend',
+          status: 'failed',
+          messageId: null,
+          error: d.message || `Resend HTTP ${res.status}`,
+        };
+      }
+      return { provider: 'resend', status: 'sent', messageId: d.id || null, error: null };
+    } catch (err) {
+      return {
+        provider: 'resend',
+        status: 'failed',
+        messageId: null,
+        error: err instanceof Error ? err.message : 'Resend request failed',
+      };
+    }
+  }
 
   if (!smtpHost || !smtpUser || !smtpPass) {
     return {

@@ -495,22 +495,27 @@ export default function AuthPage() {
                       </div>
 
                       {phoneOtpState.previewOtp && (
-                        <div className="flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 text-[11px] text-blue-900">
-                          <span>
-                            SMS Preview OTP ({phoneOtpState.provider}):{' '}
-                            <strong className="font-mono text-sm tracking-widest">{phoneOtpState.previewOtp}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPhoneOtpState((prev) =>
-                                prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
-                              )
-                            }
-                            className="font-bold underline cursor-pointer shrink-0"
-                          >
-                            Auto-fill
-                          </button>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 text-[11px] text-blue-900">
+                            <span>
+                              SMS Preview OTP ({phoneOtpState.provider}):{' '}
+                              <strong className="font-mono text-sm tracking-widest">{phoneOtpState.previewOtp}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPhoneOtpState((prev) =>
+                                  prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
+                                )
+                              }
+                              className="font-bold underline cursor-pointer shrink-0"
+                            >
+                              Auto-fill
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-slate-500 px-1">
+                            SMS gateway keys (`FAST2SMS_API_KEY` or Twilio) are not set on Vercel yet — use the preview OTP above to test now.
+                          </p>
                         </div>
                       )}
                     </>
@@ -564,22 +569,27 @@ export default function AuthPage() {
                       </div>
 
                       {emailOtpState.previewOtp && (
-                        <div className="flex items-center justify-between gap-2 bg-violet-50 border border-violet-200 rounded-xl px-3 py-2 text-[11px] text-violet-900">
-                          <span>
-                            Email Preview OTP ({emailOtpState.provider}):{' '}
-                            <strong className="font-mono text-sm tracking-widest">{emailOtpState.previewOtp}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEmailOtpState((prev) =>
-                                prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
-                              )
-                            }
-                            className="font-bold underline cursor-pointer shrink-0"
-                          >
-                            Auto-fill
-                          </button>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 bg-violet-50 border border-violet-200 rounded-xl px-3 py-2 text-[11px] text-violet-900">
+                            <span>
+                              Email Preview OTP ({emailOtpState.provider}):{' '}
+                              <strong className="font-mono text-sm tracking-widest">{emailOtpState.previewOtp}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEmailOtpState((prev) =>
+                                  prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
+                                )
+                              }
+                              className="font-bold underline cursor-pointer shrink-0"
+                            >
+                              Auto-fill
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-slate-500 px-1">
+                            Email credentials (`SMTP_USER` / `SMTP_PASS` or `RESEND_API_KEY`) are not set on Vercel yet — use the preview OTP above to test now.
+                          </p>
                         </div>
                       )}
                     </>
