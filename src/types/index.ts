@@ -64,6 +64,8 @@ export interface User {
   theme?: ThemeMode;
   emailNotifications?: boolean;
   smsNotifications?: boolean;
+  phoneVerified?: boolean;
+  emailVerified?: boolean;
   firebaseUid?: string | null;
   avatarUrl?: string | null;
   createdAt: string;

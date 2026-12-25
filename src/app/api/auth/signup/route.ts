@@ -3,8 +3,15 @@ import { getDb } from '@/database/db';
 import { flushFirestoreOutbox } from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import { syncFirebaseAuthAccount } from '@/lib/firebase';
-import { getCurrentUser, checkRateLimit, hashPassword, logAudit, mapUserRow, SESSION_COOKIE_NAME, signSessionToken } from '@/services/auth';
+import { checkRateLimit, hashPassword, logAudit, mapUserRow, SESSION_COOKIE_NAME, signSessionToken } from '@/services/auth';
 import { dispatchUserNotification } from '@/services/notifications';
+import {
+  isValidOtpEmail,
+  isValidOtpPhone,
+  normalizeOtpEmail,
+  normalizeOtpPhone,
+  verifyContactToken,
+} from '@/services/otp';
 import { resolveLocationQuery } from '@/services/location';
 import { generateId } from '@/utils/format';
 
@@ -18,8 +25,10 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const name = String(body.name || '').trim();
-    const email = String(body.email || '').trim().toLowerCase();
-    const phone = String(body.phone || '').trim();
+    const email = normalizeOtpEmail(String(body.email || ''));
+    const phone = normalizeOtpPhone(String(body.phone || ''));
+    const phoneVerificationToken = String(body.phoneVerificationToken || '');
+    const emailVerificationToken = String(body.emailVerificationToken || '');
     const password = String(body.password || '');
     const role = body.role === 'vendor' ? 'vendor' : 'customer';
     const address = String(body.address || '').trim();
@@ -30,16 +39,46 @@ export async function POST(req: NextRequest) {
     if (!name || name.length < 2) {
       return NextResponse.json({ error: 'Please enter your full name.' }, { status: 400 });
     }
-    if ((!email || !email.includes('@')) && (!phone || phone.length < 8)) {
-      return NextResponse.json({ error: 'Provide a valid email or phone number.' }, { status: 400 });
+    if (!isValidOtpPhone(phone)) {
+      return NextResponse.json({ error: 'Please enter a valid 10-digit mobile number.' }, { status: 400 });
+    }
+    if (email && !isValidOtpEmail(email)) {
+      return NextResponse.json({ error: 'Please enter a valid email address or leave email blank.' }, { status: 400 });
     }
     if (password.length < 6) {
       return NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 });
     }
 
+    const phoneVerified = await verifyContactToken(phoneVerificationToken, 'phone', phone);
+    if (!phoneVerified) {
+      return NextResponse.json(
+        { error: 'Please verify your mobile number using the 6-digit OTP first.' },
+        { status: 400 }
+      );
+    }
+
+    let emailVerified = false;
+    if (email) {
+      emailVerified = await verifyContactToken(emailVerificationToken, 'email', email);
+      if (!emailVerified) {
+        return NextResponse.json(
+          { error: 'Please verify your email address using the 6-digit OTP sent to your email.' },
+          { status: 400 }
+        );
+      }
+    }
+
     const db = getDb();
-    const normalizedEmail = email || `${phone.replace(/\D/g, '')}@phone.karyanirvahak.in`;
-    const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
+    const normalizedEmail = email || `${phone}@phone.karyanirvahak.in`;
+
+    const existingPhone = db
+      .prepare('SELECT id FROM users WHERE phone = ? OR phone = ? LIMIT 1')
+      .get(phone, `+91${phone}`);
+    if (existingPhone) {
+      return NextResponse.json({ error: 'An account with this mobile number already exists.' }, { status: 409 });
+    }
+
+    const exists = db.prepare('SELECT id FROM users WHERE lower(email) = ? LIMIT 1').get(normalizedEmail);
     if (exists) {
       return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
     }
@@ -53,22 +92,45 @@ export async function POST(req: NextRequest) {
     const firebaseUid = await syncFirebaseAuthAccount(normalizedEmail, password, name);
 
     db.prepare(
-      `INSERT INTO users (id, name, email, phone, password_hash, role, address, city, area, pincode, lat, lng, firebase_uid, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
-    ).run(userId, name, normalizedEmail, phone || '9000000000', passwordHash, role, address, city, area, pincode, lat, lng, firebaseUid);
+      `INSERT INTO users (id, name, email, phone, password_hash, role, address, city, area, pincode, lat, lng, phone_verified, email_verified, firebase_uid, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
+    ).run(
+      userId,
+      name,
+      normalizedEmail,
+      phone,
+      passwordHash,
+      role,
+      address,
+      city,
+      area,
+      pincode,
+      lat,
+      lng,
+      1,
+      emailVerified ? 1 : 0,
+      firebaseUid
+    );
 
     await dispatchUserNotification({
       userId,
       title: 'Welcome to Karya Nirvahak!',
       message:
         role === 'vendor'
-          ? 'Your Business Owner account is ready. Complete your shop registration from the Vendor Dashboard to start receiving bookings.'
-          : 'Your Karya Nirvahak account is ready. Discover nearby rental shops, function halls, catering, and photo studios.',
+          ? 'Your Business Owner account is verified and ready. Complete your shop registration from the Vendor Dashboard to start receiving bookings.'
+          : 'Your Karya Nirvahak account is verified and ready. Discover nearby rental shops, function halls, catering, and photo studios.',
       type: 'system',
       link: role === 'vendor' ? '/vendor' : '/explore',
     });
 
-    logAudit(userId, role, 'USER_SIGNUP', 'user', userId, `Registered as ${role} (${normalizedEmail})`);
+    logAudit(
+      userId,
+      role,
+      'USER_SIGNUP',
+      'user',
+      userId,
+      `Registered as ${role} (phone verified: ${phone}${email ? `, email verified: ${email}` : ', email optional skipped'})`
+    );
     await flushFirestoreOutbox();
 
     const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;

@@ -5,9 +5,9 @@ import { getDb } from '@/database/db';
 import { LanguageCode, ThemeMode, User, UserRole } from '@/types';
 import { generateId } from '@/utils/format';
 
-const SECRET_STRING =
+export const SECRET_STRING =
   process.env.EVENTKART_JWT_SECRET || 'eventkart-dev-secret-key-change-in-production-2026';
-const JWT_SECRET = new TextEncoder().encode(SECRET_STRING);
+export const JWT_SECRET = new TextEncoder().encode(SECRET_STRING);
 export const SESSION_COOKIE_NAME = 'ek_session';
 export const ADMIN_EMAIL = 'anilkumarnarasapalle@gmail.com';
 
@@ -78,6 +78,8 @@ export function mapUserRow(row: Record<string, unknown>): User {
     theme: (row.theme as ThemeMode) || 'light',
     emailNotifications: row.email_notifications === undefined ? true : Boolean(row.email_notifications),
     smsNotifications: row.sms_notifications === undefined ? true : Boolean(row.sms_notifications),
+    phoneVerified: Boolean(row.phone_verified),
+    emailVerified: Boolean(row.email_verified),
     firebaseUid: row.firebase_uid ? String(row.firebase_uid) : null,
     avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
     createdAt: String(row.created_at),
@@ -96,7 +98,7 @@ export async function getCurrentUser(): Promise<User | null> {
     const db = getDb();
     const row = db
       .prepare(
-        `SELECT id, name, email, phone, role, address, city, area, pincode, lat, lng, status, language, theme, email_notifications, sms_notifications, firebase_uid, avatar_url, created_at
+        `SELECT id, name, email, phone, role, address, city, area, pincode, lat, lng, status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, created_at
          FROM users WHERE id = ?`
       )
       .get(decoded.userId) as Record<string, unknown> | undefined;

@@ -28,6 +28,7 @@ export const SYNC_TABLES = [
   'wishlist',
   'inventory_logs',
   'audit_logs',
+  'otp_verifications',
 ] as const;
 
 export type SyncTableName = (typeof SYNC_TABLES)[number];

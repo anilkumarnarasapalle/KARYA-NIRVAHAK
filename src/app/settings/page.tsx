@@ -355,10 +355,24 @@ export default function SettingsPage() {
           {user && (
             <div className="text-xs text-slate-600 bg-slate-50 rounded-xl p-3 flex flex-wrap gap-4 border border-slate-200">
               <span className="flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-blue-600" /> Registered Email: <strong>{user.email}</strong>
+                <Mail className="w-3.5 h-3.5 text-blue-600" /> Registered Email:{' '}
+                <strong>
+                  {user.email.endsWith('@phone.karyanirvahak.in') ? 'Not provided (Optional)' : user.email}
+                </strong>
+                {user.emailVerified && !user.email.endsWith('@phone.karyanirvahak.in') && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[10px]">
+                    OTP Verified
+                  </span>
+                )}
               </span>
               <span className="flex items-center gap-1.5">
-                <MessageSquare className="w-3.5 h-3.5 text-emerald-600" /> Registered SMS Phone: <strong>{user.phone}</strong>
+                <MessageSquare className="w-3.5 h-3.5 text-emerald-600" /> Registered SMS Phone:{' '}
+                <strong>{user.phone}</strong>
+                {user.phoneVerified && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[10px]">
+                    OTP Verified
+                  </span>
+                )}
               </span>
             </div>
           )}

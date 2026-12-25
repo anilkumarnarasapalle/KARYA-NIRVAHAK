@@ -11,6 +11,7 @@ import {
   signSessionToken,
   verifyPassword,
 } from '@/services/auth';
+import { normalizeOtpPhone } from '@/services/otp';
 
 export async function POST(req: NextRequest) {
   ensureSeeded();
@@ -29,9 +30,10 @@ export async function POST(req: NextRequest) {
     }
 
     const db = getDb();
+    const normalizedPhone = !identifier.includes('@') ? normalizeOtpPhone(identifier) : '';
     const row = db
-      .prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? LIMIT 1')
-      .get(identifier, identifier) as Record<string, unknown> | undefined;
+      .prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR phone = ? LIMIT 1')
+      .get(identifier, identifier, normalizedPhone || identifier) as Record<string, unknown> | undefined;
 
     if (!row) {
       return NextResponse.json({ error: 'Invalid credentials.' }, { status: 401 });
