@@ -175,9 +175,9 @@ export function Navbar() {
           {/* Logo */}
           <Link href="/" className="flex items-center gap-2 shrink-0">
             <img
-              src="/logo.jpg"
+              src="/logo.png"
               alt="Karya Nirvahak Logo"
-              className="w-10 h-10 rounded-xl object-cover border border-amber-200 bg-white shadow-sm shrink-0"
+              className="w-10 h-10 rounded-xl object-contain border border-amber-200 bg-white shadow-sm shrink-0 p-0.5"
             />
             <div className="leading-tight hidden sm:block">
               <div className="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 uppercase">
