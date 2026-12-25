@@ -3,6 +3,9 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
+  query,
+  setDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { getDb } from './db';
@@ -302,7 +305,34 @@ export async function hydrateFromFirestore(): Promise<Record<string, number>> {
 }
 
 /**
+ * Pushes a single SQLite table to Cloud Firestore (used to restore accidentally deleted collections).
+ */
+export async function pushSingleTableToFirestore(table: SyncTableName): Promise<number> {
+  const db = getDb();
+  const rows = db.prepare(`SELECT * FROM ${table}`).all() as Array<Record<string, unknown>>;
+  for (let i = 0; i < rows.length; i += 400) {
+    const chunk = rows.slice(i, i + 400);
+    const batch = writeBatch(firestoreDb);
+    for (const row of chunk) {
+      batch.set(doc(firestoreDb, table, String(row.id)), serializeRowForFirestore(table, row));
+    }
+    await batch.commit();
+  }
+  await setDoc(
+    doc(firestoreDb, '_metadata', 'bootstrap'),
+    {
+      updatedAt: new Date().toISOString(),
+      rowCounts: { [table]: rows.length },
+    },
+    { merge: true }
+  );
+  global.__firestoreLastSyncAt = new Date().toISOString();
+  return rows.length;
+}
+
+/**
  * Ensures Cloud Firestore is bootstrapped on initial startup and syncs pending mutations.
+ * Automatically restores core catalog collections (`shops`, `categories`, `products`) if accidentally deleted.
  */
 export async function ensureFirestoreBootstrapped(
   preferPullIfSeededFromScratch = false
@@ -318,11 +348,19 @@ export async function ensureFirestoreBootstrapped(
       const metaSnap = await getDoc(doc(firestoreDb, '_metadata', 'bootstrap'));
       if (!metaSnap.exists()) {
         await pushAllTablesToFirestore();
-      } else if (preferPullIfSeededFromScratch) {
-        await hydrateFromFirestore();
       } else {
-        await flushFirestoreOutbox();
-        global.__firestoreBootstrapped = true;
+        for (const coreTable of ['categories', 'shops', 'products'] as const) {
+          const checkSnap = await getDocs(query(collection(firestoreDb, coreTable), limit(1)));
+          if (checkSnap.empty) {
+            await pushSingleTableToFirestore(coreTable);
+          }
+        }
+        if (preferPullIfSeededFromScratch) {
+          await hydrateFromFirestore();
+        } else {
+          await flushFirestoreOutbox();
+          global.__firestoreBootstrapped = true;
+        }
       }
     } catch (err) {
       console.error('[FirebaseSync] Bootstrap sync warning:', err);
