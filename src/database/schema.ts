@@ -425,9 +425,25 @@ export function initSchema() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS feedbacks (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      user_name TEXT NOT NULL,
+      user_contact TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'general',
+      rating INTEGER NOT NULL DEFAULT 5,
+      subject TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL,
+      page_url TEXT NOT NULL DEFAULT '/',
+      status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new', 'reviewed', 'resolved')),
+      admin_reply TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_firestore_outbox_seq ON _firestore_outbox(seq);
     CREATE INDEX IF NOT EXISTS idx_notif_deliveries_user ON notification_deliveries(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_otp_target ON otp_verifications(channel, target, created_at);
+    CREATE INDEX IF NOT EXISTS idx_feedbacks_created ON feedbacks(created_at);
   `);
 
   const syncTables = [
@@ -451,6 +467,7 @@ export function initSchema() {
     'wishlist',
     'audit_logs',
     'otp_verifications',
+    'feedbacks',
   ];
 
   for (const tbl of syncTables) {

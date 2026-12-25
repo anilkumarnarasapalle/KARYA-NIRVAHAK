@@ -446,6 +446,9 @@ export function Navbar() {
             <Link href="/orders" className="hover:text-blue-600 whitespace-nowrap">
               📦 Track Orders
             </Link>
+            <Link href="/feedback" className="hover:text-violet-600 whitespace-nowrap font-semibold text-violet-700">
+              💬 Feedbacks
+            </Link>
             {user?.role === 'vendor' && (
               <Link href="/vendor" className="text-violet-700 font-semibold whitespace-nowrap flex items-center gap-1">
                 <LayoutDashboard className="w-3.5 h-3.5" /> Vendor Hub

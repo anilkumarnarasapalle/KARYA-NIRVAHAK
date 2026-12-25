@@ -68,10 +68,10 @@ export async function GET(
     .prepare('SELECT * FROM security_deposits WHERE order_id = ?')
     .get(loaded.order.id);
   const review = db
-    .prepare('SELECT * FROM reviews WHERE order_id = ? AND user_id = ?')
+    .prepare('SELECT id, shop_rating, product_rating, delivery_rating, overall_rating, comment, created_at FROM reviews WHERE order_id = ? AND user_id = ?')
     .get(loaded.order.id, loaded.order.userId);
 
-  return NextResponse.json({ order: loaded.order, payments, deposit, hasReviewed: Boolean(review) });
+  return NextResponse.json({ order: loaded.order, payments, deposit, hasReviewed: Boolean(review), review: review || null });
 }
 
 export async function PATCH(

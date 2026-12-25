@@ -10,6 +10,7 @@ import {
   Cloud,
   Image as ImageIcon,
   Layers,
+  MessageSquareHeart,
   Package,
   RefreshCw,
   Shield,
@@ -19,10 +20,10 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
-import { Category, Order, Product, Shop } from '@/types';
+import { Category, Order, PlatformFeedback, Product, Shop } from '@/types';
 import { formatINR } from '@/utils/format';
 
-type AdminTab = 'overview' | 'shops' | 'users' | 'disputes' | 'catalog' | 'orders' | 'audit';
+type AdminTab = 'overview' | 'shops' | 'users' | 'disputes' | 'feedbacks' | 'catalog' | 'orders' | 'audit';
 
 export default function AdminDashboardPage() {
   const { user, toast } = useApp();
@@ -39,6 +40,8 @@ export default function AdminDashboardPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [complaints, setComplaints] = useState<Array<Record<string, unknown>>>([]);
+  const [feedbacks, setFeedbacks] = useState<PlatformFeedback[]>([]);
+  const [feedbackReplies, setFeedbackReplies] = useState<Record<string, string>>({});
   const [banners, setBanners] = useState<Array<Record<string, unknown>>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
   const [charts, setCharts] = useState<{
@@ -111,6 +114,7 @@ export default function AdminDashboardPage() {
         setProducts(d.products || []);
         setOrders(d.orders || []);
         setComplaints(d.complaints || []);
+        setFeedbacks(d.feedbacks || []);
         setBanners(d.banners || []);
         setAuditLogs(d.auditLogs || []);
         setCharts(d.charts || { popularCategories: [], locationDemand: [], growthSeries: [] });
@@ -203,6 +207,7 @@ export default function AdminDashboardPage() {
           { id: 'shops', label: `Shops (${shops.length})`, icon: Store },
           { id: 'users', label: `Users (${users.length})`, icon: Users },
           { id: 'disputes', label: `Disputes (${complaints.length})`, icon: ShieldAlert },
+          { id: 'feedbacks', label: `Feedbacks (${feedbacks.length})`, icon: MessageSquareHeart },
           { id: 'catalog', label: 'Categories, Featured & Banners', icon: Layers },
           { id: 'orders', label: `Orders (${orders.length})`, icon: Package },
           { id: 'audit', label: 'Audit Logs', icon: Activity },
@@ -649,6 +654,80 @@ export default function AdminDashboardPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* 6B. USER FEEDBACKS */}
+      {tab === 'feedbacks' && (
+        <div className="space-y-4">
+          {feedbacks.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+              No user feedbacks submitted yet.
+            </div>
+          ) : (
+            feedbacks.map((fb) => (
+              <div key={fb.id} className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-extrabold text-sm text-slate-900">{fb.userName}</span>{' '}
+                    <span className="text-xs text-slate-500">
+                      • {fb.category} • {fb.rating} ★ {fb.userContact ? `• ${fb.userContact}` : ''}
+                    </span>
+                    {fb.subject && <div className="text-xs font-bold text-slate-800 mt-0.5">{fb.subject}</div>}
+                  </div>
+                  <span
+                    className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                      fb.status === 'resolved'
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : fb.status === 'reviewed'
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {fb.status}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600">{fb.message}</p>
+                {fb.adminReply && (
+                  <div className="text-xs bg-emerald-50 text-emerald-900 rounded-xl p-2.5 border border-emerald-200">
+                    <strong>Saved Reply:</strong> {fb.adminReply}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <input
+                    type="text"
+                    placeholder="Write admin response to user..."
+                    value={feedbackReplies[fb.id] ?? fb.adminReply ?? ''}
+                    onChange={(e) => setFeedbackReplies((p) => ({ ...p, [fb.id]: e.target.value }))}
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch('/api/feedback', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          feedbackId: fb.id,
+                          status: 'resolved',
+                          adminReply: feedbackReplies[fb.id] ?? fb.adminReply ?? '',
+                        }),
+                      });
+                      if (res.ok) {
+                        toast('Feedback response saved!', 'success');
+                        loadAdmin();
+                      } else {
+                        toast('Failed to save feedback response', 'error');
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Save &amp; Mark Resolved
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       )}
 

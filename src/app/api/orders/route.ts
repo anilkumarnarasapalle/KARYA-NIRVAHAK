@@ -43,7 +43,9 @@ export async function GET(req: NextRequest) {
   } else {
     rows = db
       .prepare(
-        `SELECT o.*, s.name AS shop_name, s.phone AS shop_phone, s.address AS shop_address, s.logo_url AS shop_logo
+        `SELECT o.*, s.name AS shop_name, s.phone AS shop_phone, s.address AS shop_address, s.logo_url AS shop_logo,
+                EXISTS(SELECT 1 FROM reviews r WHERE r.order_id = o.id AND r.user_id = o.user_id) AS has_reviewed,
+                (SELECT r.overall_rating FROM reviews r WHERE r.order_id = o.id AND r.user_id = o.user_id LIMIT 1) AS user_rating
          FROM orders o JOIN shops s ON s.id = o.shop_id
          WHERE o.user_id = ?
          ORDER BY o.created_at DESC`

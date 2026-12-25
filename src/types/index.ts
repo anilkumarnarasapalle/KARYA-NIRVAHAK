@@ -266,6 +266,8 @@ export interface Order {
   shopPhone?: string;
   shopAddress?: string;
   shopLogo?: string;
+  hasReviewed?: boolean;
+  userRating?: number;
 }
 
 export interface OrderItem {
@@ -345,6 +347,21 @@ export interface Complaint {
   orderNumber?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PlatformFeedback {
+  id: string;
+  userId?: string | null;
+  userName: string;
+  userContact: string;
+  category: string;
+  rating: number;
+  subject: string;
+  message: string;
+  pageUrl: string;
+  status: 'new' | 'reviewed' | 'resolved';
+  adminReply?: string | null;
+  createdAt: string;
 }
 
 export interface UserLocation {

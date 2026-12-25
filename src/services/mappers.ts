@@ -169,5 +169,7 @@ export function mapOrderRow(row: Record<string, unknown>, items: OrderItem[] = [
     shopPhone: row.shop_phone ? String(row.shop_phone) : undefined,
     shopAddress: row.shop_address ? String(row.shop_address) : undefined,
     shopLogo: row.shop_logo ? String(row.shop_logo) : undefined,
+    hasReviewed: row.has_reviewed !== undefined ? Boolean(row.has_reviewed) : undefined,
+    userRating: row.user_rating !== undefined && row.user_rating !== null ? Number(row.user_rating) : undefined,
   };
 }

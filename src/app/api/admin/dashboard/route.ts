@@ -81,6 +81,12 @@ export async function GET() {
 
   const banners = db.prepare('SELECT * FROM banners ORDER BY sort_order ASC').all();
   const coupons = db.prepare('SELECT * FROM coupons ORDER BY discount_percent DESC').all();
+  const feedbacks = db
+    .prepare(
+      `SELECT * FROM feedbacks
+       ORDER BY CASE WHEN status = 'new' THEN 0 ELSE 1 END, created_at DESC LIMIT 100`
+    )
+    .all();
   const auditLogs = db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 60').all();
 
   const totalRevenue = orders
@@ -114,6 +120,7 @@ export async function GET() {
     complaints,
     banners,
     coupons,
+    feedbacks,
     auditLogs,
     kpis: {
       totalUsers: users.length,
@@ -131,6 +138,7 @@ export async function GET() {
       totalRevenue,
       monthlyRevenue: Math.round(totalRevenue * 0.72),
       openDisputes: complaints.filter((c) => (c as unknown as { status: string }).status === 'open').length,
+      newFeedbacks: feedbacks.filter((f) => (f as { status: string }).status === 'new').length,
     },
     charts: {
       popularCategories,

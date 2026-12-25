@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { AppProvider } from '@/components/AppProvider';
+import { HelpAssistant } from '@/components/HelpAssistant';
 import { Navbar } from '@/components/Navbar';
 import { WelcomeSplash } from '@/components/WelcomeSplash';
 
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <WelcomeSplash />
           <Navbar />
           <main>{children}</main>
+          <HelpAssistant />
         </AppProvider>
       </body>
     </html>

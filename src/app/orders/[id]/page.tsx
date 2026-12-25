@@ -24,6 +24,10 @@ export default function OrderDetailPage() {
 
   const [order, setOrder] = useState<Order | null>(null);
   const [hasReviewed, setHasReviewed] = useState(false);
+  const [submittedReview, setSubmittedReview] = useState<{
+    overall_rating: number;
+    comment: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [modNote, setModNote] = useState('');
@@ -48,6 +52,7 @@ export default function OrderDetailPage() {
       const d = await res.json();
       setOrder(d.order);
       setHasReviewed(Boolean(d.hasReviewed));
+      setSubmittedReview(d.review || null);
     }
     setLoading(false);
   }, [params.id]);
@@ -90,8 +95,9 @@ export default function OrderDetailPage() {
       toast(d.error || 'Review failed', 'error');
       return;
     }
-    toast('Thank you! Your Verified Rental Review is live.', 'success');
+    toast('Thank you! Your order rating has been saved.', 'success');
     setHasReviewed(true);
+    loadOrder();
   };
 
   const submitDispute = async (e: React.FormEvent) => {
@@ -122,7 +128,7 @@ export default function OrderDetailPage() {
 
   const currentIdx = ORDER_STATUS_PIPELINE.indexOf(order.status);
   const canCancel = !['Out for Delivery', 'Delivered', 'Event Completed', 'Pickup Scheduled', 'Items Returned', 'Order Completed', 'Cancelled', 'Rejected'].includes(order.status);
-  const canReview = (order.status === 'Order Completed' || order.status === 'Items Returned') && !hasReviewed;
+  const canReview = !hasReviewed;
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -362,13 +368,13 @@ export default function OrderDetailPage() {
         </form>
       )}
 
-      {/* Verified Review Submission */}
-      {canReview && (
-        <form onSubmit={submitReview} className="bg-white rounded-3xl border border-blue-200 p-6 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h3 className="font-extrabold text-lg text-slate-900">Rate Your Completed Rental</h3>
-            <span className="text-xs font-bold bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full">
-              ✓ Eligible for Verified Rental Badge
+      {/* Rating Requested on Every Order */}
+      {canReview ? (
+        <form id="rate" onSubmit={submitReview} className="bg-white rounded-3xl border border-blue-200 p-6 space-y-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-extrabold text-lg text-slate-900">Rate Your Order Experience</h3>
+            <span className="text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 px-3 py-1 rounded-full">
+              ★ Rating Requested
             </span>
           </div>
           <div className="grid sm:grid-cols-3 gap-4 text-xs">
@@ -390,21 +396,32 @@ export default function OrderDetailPage() {
             ))}
           </div>
           <textarea
-            required
             rows={3}
             value={reviewComment}
             onChange={(e) => setReviewComment(e.target.value)}
-            placeholder="Share your experience with item cleanliness, delivery punctuality, and deposit settlement..."
+            placeholder="Share your experience with shop communication, item cleanliness, or delivery (optional)..."
             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
           />
           <div>
             <div className="text-xs font-bold text-slate-700 mb-1.5">Upload Event Setup Photos (Optional)</div>
             <ImageUploader images={reviewImages} onChange={setReviewImages} label="Upload Photos" />
           </div>
-          <button type="submit" className="px-6 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-sm cursor-pointer">
-            Submit Verified Review
+          <button type="submit" className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm cursor-pointer">
+            Submit Order Rating
           </button>
         </form>
+      ) : (
+        submittedReview && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-3xl p-5 flex items-start justify-between gap-4">
+            <div className="space-y-1 text-xs">
+              <div className="font-extrabold text-emerald-900 flex items-center gap-1.5 text-sm">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                Thank you for rating this order! ({submittedReview.overall_rating} ★)
+              </div>
+              <p className="text-emerald-800">{submittedReview.comment}</p>
+            </div>
+          </div>
+        )
       )}
     </div>
   );

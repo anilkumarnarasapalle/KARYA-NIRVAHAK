@@ -29,6 +29,7 @@ export const SYNC_TABLES = [
   'inventory_logs',
   'audit_logs',
   'otp_verifications',
+  'feedbacks',
 ] as const;
 
 export type SyncTableName = (typeof SYNC_TABLES)[number];

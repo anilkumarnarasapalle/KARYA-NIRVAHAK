@@ -37,11 +37,11 @@ export async function POST(req: NextRequest) {
   const shopRating = Math.min(5, Math.max(1, Number(body.shopRating || 5)));
   const productRating = Math.min(5, Math.max(1, Number(body.productRating || 5)));
   const deliveryRating = Math.min(5, Math.max(1, Number(body.deliveryRating || 5)));
-  const comment = String(body.comment || '').trim();
+  const comment = String(body.comment || '').trim() || 'Rated via Karya Nirvahak order feedback.';
   const images = Array.isArray(body.images) ? body.images : [];
 
-  if (!orderId || !comment) {
-    return NextResponse.json({ error: 'Order and review comment are required.' }, { status: 400 });
+  if (!orderId) {
+    return NextResponse.json({ error: 'Order ID is required.' }, { status: 400 });
   }
 
   const order = db.prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?').get(orderId, user.id) as
@@ -49,12 +49,6 @@ export async function POST(req: NextRequest) {
     | undefined;
   if (!order) {
     return NextResponse.json({ error: 'Order not found.' }, { status: 404 });
-  }
-  if (order.status !== 'Order Completed' && order.status !== 'Items Returned') {
-    return NextResponse.json(
-      { error: 'Verified reviews can only be submitted after your rental order is completed.' },
-      { status: 400 }
-    );
   }
 
   const existing = db.prepare('SELECT id FROM reviews WHERE order_id = ? AND user_id = ?').get(orderId, user.id);
@@ -98,5 +92,5 @@ export async function POST(req: NextRequest) {
 
   await flushFirestoreOutbox();
 
-  return NextResponse.json({ ok: true, id: revId }, { status: 201 });
+  return NextResponse.json({ ok: true, id: revId, overallRating: overall }, { status: 201 });
 }
