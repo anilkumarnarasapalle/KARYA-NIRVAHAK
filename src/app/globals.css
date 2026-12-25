@@ -156,6 +156,14 @@ html.dark .hover\:bg-slate-100:hover {
   background-color: #1e293b !important;
 }
 
+.keep-white-bg {
+  background-color: #ffffff;
+}
+
+html.dark .keep-white-bg {
+  background-color: #ffffff !important;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

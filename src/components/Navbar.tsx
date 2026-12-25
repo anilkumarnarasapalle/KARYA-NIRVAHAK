@@ -18,6 +18,7 @@ import {
   Moon,
   Navigation,
   Package,
+  Play,
   Scale,
   Search,
   Settings,
@@ -142,6 +143,14 @@ export function Navbar() {
               </div>
               <button
                 type="button"
+                onClick={() => window.dispatchEvent(new Event('kn-replay-welcome'))}
+                className="text-amber-300 hover:text-amber-200 px-2 py-0.5 rounded bg-slate-800 flex items-center gap-1 cursor-pointer"
+                title="Replay Welcome Animation"
+              >
+                <Play className="w-3 h-3" /> Intro
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   const next = theme === 'dark' ? 'light' : 'dark';
                   setTheme(next);
@@ -177,7 +186,7 @@ export function Navbar() {
             <img
               src="/logo.png"
               alt="Karya Nirvahak Logo"
-              className="w-10 h-10 rounded-xl object-contain border border-amber-200 bg-white shadow-sm shrink-0 p-0.5"
+              className="w-10 h-10 rounded-xl object-contain border border-amber-200 keep-white-bg shadow-sm shrink-0 p-0.5"
             />
             <div className="leading-tight hidden sm:block">
               <div className="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 uppercase">
