@@ -51,9 +51,10 @@ export async function sendEmailNotification(params: {
   text: string;
   html?: string;
 }): Promise<{ provider: string; status: string; messageId: string | null; error: string | null }> {
-  const smtpUser = process.env.SMTP_USER || process.env.GMAIL_USER || '';
-  const smtpPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '';
-  const smtpHost = process.env.SMTP_HOST || (smtpUser ? 'smtp.gmail.com' : '');
+  const smtpUser = (process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
+  const rawPass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '';
+  const smtpHost = (process.env.SMTP_HOST || (smtpUser ? 'smtp.gmail.com' : '')).trim();
+  const smtpPass = smtpHost.includes('gmail') ? rawPass.replace(/\s+/g, '') : rawPass.trim();
   const smtpPort = Number(process.env.SMTP_PORT || 587);
   const rawFrom = process.env.SMTP_FROM || '';
   const fromAddr =
@@ -195,24 +196,31 @@ export async function sendSmsNotification(params: {
     }
   }
 
-  const fast2SmsKey = process.env.FAST2SMS_API_KEY || '';
+  const fast2SmsKey = (process.env.FAST2SMS_API_KEY || '').trim();
   if (fast2SmsKey) {
     try {
       const digits10 = e164.replace(/^\+91/, '').replace(/\D/g, '').slice(-10);
+      const route = (process.env.FAST2SMS_ROUTE || 'q').trim().toLowerCase();
+      const otpMatch = params.message.match(/\b\d{6}\b/);
+      const payload: Record<string, unknown> =
+        route === 'otp' && otpMatch
+          ? { route: 'otp', variables_values: otpMatch[0], numbers: digits10 }
+          : { route, message: params.message.slice(0, 160), numbers: digits10 };
+
       const res = await fetch('https://www.fast2sms.com/dev/bulkV2', {
         method: 'POST',
         headers: {
           authorization: fast2SmsKey,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          route: 'q',
-          message: params.message.slice(0, 160),
-          numbers: digits10,
-        }),
+        body: JSON.stringify(payload),
       });
-      const d = (await res.json()) as { request_id?: string; message?: string | string[] };
-      if (!res.ok) {
+      const d = (await res.json()) as {
+        return?: boolean;
+        request_id?: string;
+        message?: string | string[];
+      };
+      if (!res.ok || d.return === false) {
         return {
           provider: 'fast2sms',
           status: 'failed',

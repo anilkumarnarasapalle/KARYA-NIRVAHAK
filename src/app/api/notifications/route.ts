@@ -46,7 +46,22 @@ export async function GET() {
   }));
 
   const unreadCount = notifications.filter((n) => !n.read).length;
-  return NextResponse.json({ notifications, deliveries, unreadCount });
+  const emailConfigured = Boolean(
+    (process.env.SMTP_USER || process.env.GMAIL_USER) &&
+      (process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD)
+  );
+  const smsConfigured = Boolean(process.env.FAST2SMS_API_KEY);
+  return NextResponse.json({
+    notifications,
+    deliveries,
+    unreadCount,
+    gatewayStatus: {
+      emailConfigured,
+      emailProvider: emailConfigured ? 'gmail-smtp' : 'preview',
+      smsConfigured,
+      smsProvider: smsConfigured ? 'fast2sms' : 'preview',
+    },
+  });
 }
 
 export async function PATCH(req: NextRequest) {
