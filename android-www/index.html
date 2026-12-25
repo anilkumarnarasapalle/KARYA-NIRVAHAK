@@ -73,10 +73,10 @@
       <h2 style="margin: 0 0 6px">Karya Nirvahak</h2>
       <p id="status" class="muted">Connecting to Karya Nirvahak Marketplace...</p>
       <div id="manual" style="display: none; margin-top: 14px">
-        <input id="serverInput" type="url" placeholder="http://10.79.166.95:3000" />
+        <input id="serverInput" type="url" placeholder="https://karya-nirvahak.vercel.app" />
         <button id="connectBtn" type="button">Connect to Server</button>
         <p class="muted">
-          Use your PC LAN IP (same Wi-Fi), <code>http://10.0.2.2:3000</code> (Emulator), or your deployed HTTPS URL.
+          Defaults to <code>https://karya-nirvahak.vercel.app</code>, or enter your local PC LAN IP / <code>http://10.0.2.2:3000</code>.
         </p>
       </div>
     </div>
@@ -91,6 +91,7 @@
 
         var candidates = [
           saved,
+          'https://karya-nirvahak.vercel.app',
           'http://10.79.166.95:3000',
           'http://10.0.2.2:3000',
           'http://localhost:3000'
@@ -118,7 +119,7 @@
         }
 
         statusEl.textContent = 'Could not reach the local server automatically.';
-        inputEl.value = saved || 'http://10.79.166.95:3000';
+        inputEl.value = saved || 'https://karya-nirvahak.vercel.app';
         manualEl.style.display = 'block';
         btnEl.onclick = async function () {
           statusEl.textContent = 'Connecting to ' + inputEl.value + '...';

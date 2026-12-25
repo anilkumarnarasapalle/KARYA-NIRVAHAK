@@ -5,9 +5,9 @@ const config: CapacitorConfig = {
   appName: 'Karya Nirvahak',
   webDir: 'android-www',
   server: {
-    androidScheme: 'http',
+    androidScheme: 'https',
     cleartext: true,
-    allowNavigation: ['*'],
+    allowNavigation: ['karya-nirvahak.vercel.app', '*'],
   },
   android: {
     allowMixedContent: true,
