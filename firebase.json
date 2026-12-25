@@ -1,0 +1,18 @@
+{
+  "apphosting": {
+    "backendId": "karya-nirvahak-web",
+    "rootDir": "/",
+    "ignore": [
+      "node_modules",
+      ".git",
+      "android",
+      "android-www",
+      ".next",
+      "data",
+      "firebase-debug.log",
+      "firebase-debug.*.log",
+      "*.apk",
+      "public/downloads/*.apk"
+    ]
+  }
+}

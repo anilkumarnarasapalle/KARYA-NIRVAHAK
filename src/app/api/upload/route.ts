@@ -25,12 +25,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No image file provided.' }, { status: 400 });
     }
 
+    const urls: string[] = [];
     const uploadDir = path.join(process.cwd(), 'public', 'uploads');
-    if (!fs.existsSync(uploadDir)) {
-      fs.mkdirSync(uploadDir, { recursive: true });
+    let canWriteDisk = true;
+    try {
+      if (!fs.existsSync(uploadDir)) {
+        fs.mkdirSync(uploadDir, { recursive: true });
+      }
+      fs.accessSync(uploadDir, fs.constants.W_OK);
+    } catch {
+      canWriteDisk = false;
     }
 
-    const urls: string[] = [];
     for (const file of allFiles.slice(0, 6)) {
       if (file.size > MAX_SIZE_BYTES) {
         return NextResponse.json({ error: `File ${file.name} exceeds 5MB limit.` }, { status: 400 });
@@ -45,8 +51,17 @@ export async function POST(req: NextRequest) {
 
       const filename = `${generateId('img')}${ext}`;
       const buffer = Buffer.from(await file.arrayBuffer());
-      fs.writeFileSync(path.join(uploadDir, filename), buffer);
-      urls.push(`/uploads/${filename}`);
+      if (canWriteDisk) {
+        try {
+          fs.writeFileSync(path.join(uploadDir, filename), buffer);
+          urls.push(`/uploads/${filename}`);
+          continue;
+        } catch {
+          canWriteDisk = false;
+        }
+      }
+      const mime = file.type || (ext === '.svg' ? 'image/svg+xml' : `image/${ext.replace('.', '')}`);
+      urls.push(`data:${mime};base64,${buffer.toString('base64')}`);
     }
 
     return NextResponse.json({ urls, url: urls[0] });
