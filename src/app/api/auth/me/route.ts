@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
-import { flushFirestoreOutbox } from '@/database/firebaseSync';
+import { flushFirestoreOutbox, syncRowToFirestoreNow } from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import {
   getCurrentUser,
@@ -45,8 +45,9 @@ export async function PATCH(req: NextRequest) {
     nextSmsNotif,
     user.id
   );
-  await flushFirestoreOutbox();
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as Record<string, unknown>;
+  await syncRowToFirestoreNow('users', user.id, updated);
+  void flushFirestoreOutbox();
   return NextResponse.json({ user: mapUserRow(updated) });
 }
 

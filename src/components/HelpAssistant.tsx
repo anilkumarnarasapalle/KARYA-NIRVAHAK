@@ -6,6 +6,8 @@ import { usePathname } from 'next/navigation';
 import {
   Bot,
   ExternalLink,
+  EyeOff,
+  GripVertical,
   MessageSquareHeart,
   Send,
   Sparkles,
@@ -44,10 +46,29 @@ const DEFAULT_SUGGESTIONS = [
 ];
 
 export function HelpAssistant() {
-  const { user, location, toast } = useApp();
+  const { user, location, toast, assistantHidden, setAssistantHidden } = useApp();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'assistant' | 'feedback'>('assistant');
+
+  // Draggable viewport position (top-left coordinates in px when dragged)
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const dragStateRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    dragging: boolean;
+    moved: boolean;
+  }>({
+    startClientX: 0,
+    startClientY: 0,
+    originX: 0,
+    originY: 0,
+    dragging: false,
+    moved: false,
+  });
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   // Chat state
   const [input, setInput] = useState('');
@@ -71,10 +92,97 @@ export function HelpAssistant() {
   const listEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem('kn_assistant_pos');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: number; y?: number };
+        if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
+          setPos({
+            x: Math.min(Math.max(8, parsed.x), Math.max(8, window.innerWidth - 180)),
+            y: Math.min(Math.max(8, parsed.y), Math.max(8, window.innerHeight - 90)),
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    const handleResetPos = () => {
+      setPos(null);
+      try {
+        localStorage.removeItem('kn_assistant_pos');
+      } catch {
+        // ignore
+      }
+    };
+    const handleOpenEvent = () => {
+      setAssistantHidden(false);
+      setOpen(true);
+    };
+
+    window.addEventListener('kn-reset-assistant-pos', handleResetPos);
+    window.addEventListener('kn-open-assistant', handleOpenEvent);
+    return () => {
+      window.removeEventListener('kn-reset-assistant-pos', handleResetPos);
+      window.removeEventListener('kn-open-assistant', handleOpenEvent);
+    };
+  }, [setAssistantHidden]);
+
+  useEffect(() => {
     if (open && tab === 'assistant') {
       listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, open, tab]);
+
+  const startDrag = (e: React.PointerEvent<HTMLElement>) => {
+    // Allow interactive buttons inside header/pill to work cleanly when not dragging
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-no-drag="true"]')) return;
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+
+    dragStateRef.current = {
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      dragging: true,
+      moved: false,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  const onDragMove = (e: React.PointerEvent<HTMLElement>) => {
+    const st = dragStateRef.current;
+    if (!st.dragging) return;
+    const dx = e.clientX - st.startClientX;
+    const dy = e.clientY - st.startClientY;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+      st.moved = true;
+    }
+    if (!st.moved) return;
+
+    const elW = containerRef.current?.offsetWidth || 210;
+    const elH = containerRef.current?.offsetHeight || 52;
+    const nextX = Math.min(Math.max(8, st.originX + dx), Math.max(8, window.innerWidth - elW - 8));
+    const nextY = Math.min(Math.max(8, st.originY + dy), Math.max(8, window.innerHeight - elH - 8));
+    setPos({ x: nextX, y: nextY });
+  };
+
+  const endDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const st = dragStateRef.current;
+    if (!st.dragging) return;
+    st.dragging = false;
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    if (st.moved && pos) {
+      try {
+        localStorage.setItem('kn_assistant_pos', JSON.stringify(pos));
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const askBot = async (question: string) => {
     const clean = question.trim();
@@ -159,31 +267,66 @@ export function HelpAssistant() {
     }
   };
 
+  if (assistantHidden) return null;
+
+  const positionStyle: React.CSSProperties = pos
+    ? { left: `${pos.x}px`, top: `${pos.y}px`, right: 'auto', bottom: 'auto' }
+    : {};
+
   return (
-    <div data-no-translate="true" className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-[110]">
+    <div
+      ref={containerRef}
+      data-no-translate="true"
+      style={positionStyle}
+      className={`fixed z-[110] ${pos ? '' : 'bottom-20 md:bottom-6 right-4 md:right-6'}`}
+    >
       {open ? (
-        <div className="w-[calc(100vw-2rem)] sm:w-96 max-h-[78vh] bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
-          {/* Header */}
-          <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-violet-700 text-white p-3.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+        <div className="w-[calc(100vw-2rem)] sm:w-96 max-h-[78vh] bg-white rounded-3xl border border-indigo-200 shadow-2xl flex flex-col overflow-hidden">
+          {/* Draggable Header */}
+          <div
+            onPointerDown={startDrag}
+            onPointerMove={onDragMove}
+            onPointerUp={endDrag}
+            className="bg-gradient-to-r from-indigo-700 via-violet-700 to-fuchsia-600 text-white p-3.5 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing touch-none select-none"
+            title="Drag to move Help Assistant"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <GripVertical className="w-4 h-4 text-white/70 shrink-0" />
+              <div className="w-8 h-8 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
                 <Bot className="w-5 h-5 text-amber-300" />
               </div>
               <div className="min-w-0">
                 <div className="font-extrabold text-sm leading-tight truncate">Karya Nirvahak Help AI</div>
                 <div className="text-[11px] text-blue-100 truncate">
-                  {user ? `Hi ${user.name.split(' ')[0]} • Online` : '24×7 AI Assistant & Feedback'}
+                  {user ? `Hi ${user.name.split(' ')[0]} • Drag me` : '24×7 Assistant • Drag to move'}
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Close help assistant"
-              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 transition cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1" data-no-drag="true">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setAssistantHidden(true);
+                  toast('Help Assistant hidden. Restore anytime from Top-Left Menu or Settings.', 'info');
+                }}
+                aria-label="Hide help assistant"
+                title="Hide Help Assistant"
+                className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition cursor-pointer flex items-center gap-1 text-[11px] font-bold"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Hide</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="Minimize help assistant"
+                title="Minimize"
+                className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Mode Tabs */}
@@ -391,14 +534,40 @@ export function HelpAssistant() {
           )}
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-700 hover:to-violet-700 text-white shadow-xl hover:shadow-2xl transition-all cursor-pointer font-extrabold text-xs sm:text-sm border border-white/20"
+        <div
+          onPointerDown={startDrag}
+          onPointerMove={onDragMove}
+          onPointerUp={endDrag}
+          onClick={() => {
+            if (dragStateRef.current.moved) return;
+            setOpen(true);
+          }}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') setOpen(true);
+          }}
+          title="Drag to move • Click to open Help AI & Feedback"
+          className="inline-flex items-center gap-1.5 pl-2.5 pr-2 py-2.5 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 hover:brightness-110 text-white shadow-xl hover:shadow-2xl transition-all cursor-grab active:cursor-grabbing touch-none select-none font-extrabold text-xs sm:text-sm border border-white/25"
         >
-          <Bot className="w-5 h-5 text-amber-300" />
-          <span>Help AI &amp; Feedback</span>
-        </button>
+          <GripVertical className="w-4 h-4 text-white/75 shrink-0" />
+          <Bot className="w-5 h-5 text-amber-300 shrink-0" />
+          <span className="pr-1">Help AI</span>
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAssistantHidden(true);
+              toast('Help Assistant hidden. Restore anytime from Top-Left Menu or Settings.', 'info');
+            }}
+            aria-label="Hide Help Assistant"
+            title="Hide Help Assistant"
+            className="w-6 h-6 rounded-full bg-black/20 hover:bg-black/40 flex items-center justify-center transition cursor-pointer"
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
-import { flushFirestoreOutbox } from '@/database/firebaseSync';
+import { flushFirestoreOutbox, syncUserFromFirestoreByIdentifier } from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import { checkRateLimit } from '@/services/auth';
 import {
@@ -56,24 +56,40 @@ export async function POST(req: NextRequest) {
 
     const db = getDb();
     if (channelFilter !== 'email') {
-      const existingPhone = db
+      let existingPhone = db
         .prepare('SELECT id FROM users WHERE phone = ? OR phone = ? LIMIT 1')
         .get(phone, `+91${phone}`);
+      if (!existingPhone) {
+        const remote = await syncUserFromFirestoreByIdentifier(phone, phone);
+        if (remote) {
+          existingPhone = db
+            .prepare('SELECT id FROM users WHERE phone = ? OR phone = ? LIMIT 1')
+            .get(phone, `+91${phone}`);
+        }
+      }
       if (existingPhone) {
         return NextResponse.json(
-          { error: 'An account with this mobile number already exists. Please sign in.' },
+          { error: 'Account already exists with this mobile number. Please sign in.' },
           { status: 409 }
         );
       }
     }
 
     if (email) {
-      const existingEmail = db
+      let existingEmail = db
         .prepare('SELECT id FROM users WHERE lower(email) = ? LIMIT 1')
         .get(email);
+      if (!existingEmail) {
+        const remote = await syncUserFromFirestoreByIdentifier(email);
+        if (remote) {
+          existingEmail = db
+            .prepare('SELECT id FROM users WHERE lower(email) = ? LIMIT 1')
+            .get(email);
+        }
+      }
       if (existingEmail) {
         return NextResponse.json(
-          { error: 'An account with this email address already exists. Please sign in.' },
+          { error: 'Account already exists with this email address. Please sign in.' },
           { status: 409 }
         );
       }

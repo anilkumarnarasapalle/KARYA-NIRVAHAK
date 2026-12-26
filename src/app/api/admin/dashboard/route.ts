@@ -285,5 +285,71 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true, id });
   }
 
+  if (action === 'toggle_product_available') {
+    const productId = String(body.productId || '');
+    const isAvailable = body.isAvailable ? 1 : 0;
+    db.prepare('UPDATE products SET is_available = ? WHERE id = ?').run(isAvailable, productId);
+    logAudit(user.id, 'admin', 'ADMIN_PRODUCT_AVAILABILITY', 'product', productId, `isAvailable=${isAvailable}`);
+    await flushFirestoreOutbox();
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === 'toggle_shop_availability') {
+    const shopId = String(body.shopId || '');
+    const closed = body.temporaryClosed ? 1 : 0;
+    db.prepare('UPDATE shops SET temporary_closed = ? WHERE id = ?').run(closed, shopId);
+    logAudit(user.id, 'admin', 'ADMIN_SHOP_AVAILABILITY', 'shop', shopId, `temporaryClosed=${closed}`);
+    await flushFirestoreOutbox();
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === 'admin_update_order_status') {
+    const orderId = String(body.orderId || '');
+    const status = String(body.status || '');
+    const ord = db.prepare('SELECT timeline, order_number FROM orders WHERE id = ?').get(orderId) as
+      | { timeline: string; order_number: string }
+      | undefined;
+    if (!ord) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    const tl = safeJsonParse<Array<{ status: string; timestamp: string; note: string }>>(ord.timeline, []);
+    tl.push({
+      status,
+      timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      note: `Admin updated status to ${status}`,
+    });
+    db.prepare("UPDATE orders SET status = ?, timeline = ?, updated_at = datetime('now') WHERE id = ?").run(
+      status,
+      JSON.stringify(tl),
+      orderId
+    );
+    logAudit(user.id, 'admin', 'ADMIN_ORDER_STATUS', 'order', orderId, `${ord.order_number} -> ${status}`);
+    await flushFirestoreOutbox();
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === 'add_coupon') {
+    const code = String(body.code || '').trim().toUpperCase();
+    const title = String(body.title || '').trim();
+    const discountPercent = Math.max(1, Math.min(80, Number(body.discountPercent || 10)));
+    const maxDiscount = Math.max(50, Number(body.maxDiscount || 1500));
+    const minOrder = Math.max(0, Number(body.minOrder || 2000));
+    if (!code || !title) return NextResponse.json({ error: 'Coupon code and title required' }, { status: 400 });
+    const id = generateId('cpn');
+    db.prepare(
+      `INSERT OR REPLACE INTO coupons (id, code, title, discount_percent, max_discount, min_order, active)
+       VALUES (?, ?, ?, ?, ?, ?, 1)`
+    ).run(id, code, title, discountPercent, maxDiscount, minOrder);
+    logAudit(user.id, 'admin', 'ADMIN_COUPON_ADDED', 'coupon', id, `${code} (${discountPercent}% off)`);
+    await flushFirestoreOutbox();
+    return NextResponse.json({ ok: true, id });
+  }
+
+  if (action === 'toggle_coupon') {
+    const id = String(body.couponId || '');
+    const active = body.active ? 1 : 0;
+    db.prepare('UPDATE coupons SET active = ? WHERE id = ?').run(active, id);
+    await flushFirestoreOutbox();
+    return NextResponse.json({ ok: true });
+  }
+
   return NextResponse.json({ error: 'Unknown admin action' }, { status: 400 });
 }

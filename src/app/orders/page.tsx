@@ -29,6 +29,9 @@ export default function OrdersPage() {
 
   useEffect(() => {
     loadOrders();
+    const onLiveRefresh = () => loadOrders();
+    window.addEventListener('kn-live-refresh', onLiveRefresh);
+    return () => window.removeEventListener('kn-live-refresh', onLiveRefresh);
   }, [loadOrders]);
 
   const submitQuickRating = async (orderId: string, starsOverride?: number) => {

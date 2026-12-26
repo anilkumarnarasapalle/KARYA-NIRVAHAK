@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { SignJWT, jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
 import { getDb } from '@/database/db';
+import { syncUserFromFirestoreById } from '@/database/firebaseSync';
 import { LanguageCode, ThemeMode, User, UserRole } from '@/types';
 import { generateId } from '@/utils/format';
 
@@ -96,12 +97,24 @@ export async function getCurrentUser(): Promise<User | null> {
     if (!decoded) return null;
 
     const db = getDb();
-    const row = db
+    let row = db
       .prepare(
         `SELECT id, name, email, phone, role, address, city, area, pincode, lat, lng, status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, created_at
          FROM users WHERE id = ?`
       )
       .get(decoded.userId) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      const hydrated = await syncUserFromFirestoreById(decoded.userId);
+      if (hydrated) {
+        row = db
+          .prepare(
+            `SELECT id, name, email, phone, role, address, city, area, pincode, lat, lng, status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, created_at
+             FROM users WHERE id = ?`
+          )
+          .get(decoded.userId) as Record<string, unknown> | undefined;
+      }
+    }
 
     if (!row) return null;
     const user = mapUserRow(row);

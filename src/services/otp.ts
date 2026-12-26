@@ -1,8 +1,7 @@
 import crypto from 'crypto';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { SignJWT, jwtVerify } from 'jose';
 import { getDb } from '@/database/db';
-import { getFirestoreDb } from '@/lib/firebase';
+import { getDocRest, setDocRest } from '@/lib/firestoreRest';
 import { JWT_SECRET, SECRET_STRING } from '@/services/auth';
 import { sendEmailNotification, sendSmsNotification } from '@/services/notifications';
 import { generateId } from '@/utils/format';
@@ -63,18 +62,71 @@ export function generateSixDigitOtp(): string {
 /**
  * Computes a keyed HMAC-SHA256 digest binding an OTP code to its challenge ID.
  */
-export function hashOtpCode(challengeId: string, otp: string): string {
+export function hashOtpCode(baseChallengeId: string, otp: string): string {
   return crypto
     .createHmac('sha256', SECRET_STRING)
-    .update(`${challengeId}:${otp.trim()}`)
+    .update(`${baseChallengeId}:${otp.trim()}`)
     .digest('hex');
 }
 
-export function verifyOtpHash(challengeId: string, otp: string, expectedHash: string): boolean {
-  const actual = Buffer.from(hashOtpCode(challengeId, otp), 'hex');
+export function verifyOtpHash(baseChallengeId: string, otp: string, expectedHash: string): boolean {
+  const actual = Buffer.from(hashOtpCode(baseChallengeId, otp), 'hex');
   const expected = Buffer.from(expectedHash, 'hex');
   if (actual.length !== expected.length) return false;
   return crypto.timingSafeEqual(actual, expected);
+}
+
+function encodeStatelessChallenge(record: OtpChallengeRecord): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      id: record.id,
+      c: record.channel,
+      t: record.target,
+      h: record.otp_hash,
+      e: record.expires_at,
+      r: record.created_at,
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SECRET_STRING)
+    .update(`ch:${payload}`)
+    .digest('base64url');
+  return `${record.id}.${payload}.${sig}`;
+}
+
+function decodeStatelessChallenge(challengeId: string): OtpChallengeRecord | null {
+  const parts = String(challengeId || '').split('.');
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SECRET_STRING)
+    .update(`ch:${payload}`)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      id: string;
+      c: OtpChannel;
+      t: string;
+      h: string;
+      e: string;
+      r: string;
+    };
+    return {
+      id: parsed.id,
+      channel: parsed.c === 'email' ? 'email' : 'phone',
+      target: parsed.t,
+      otp_hash: parsed.h,
+      verified: 0,
+      attempts: 0,
+      expires_at: parsed.e,
+      created_at: parsed.r,
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function persistChallenge(record: OtpChallengeRecord, insertLocal: boolean) {
@@ -101,55 +153,72 @@ async function persistChallenge(record: OtpChallengeRecord, insertLocal: boolean
     );
   }
 
-  try {
-    await setDoc(
-      doc(getFirestoreDb(), 'otp_verifications', record.id),
-      { ...record, _syncedAt: new Date().toISOString() },
-      { merge: true }
-    );
-  } catch {
-    // Non-fatal fallback if offline
-  }
+  await setDocRest(
+    'otp_verifications',
+    record.id,
+    { ...record, _syncedAt: new Date().toISOString() },
+    2500
+  ).catch(() => false);
 }
 
 export async function getOtpChallenge(challengeId: string): Promise<OtpChallengeRecord | null> {
+  const baseId = String(challengeId || '').split('.')[0];
   const db = getDb();
   const local = db
     .prepare('SELECT * FROM otp_verifications WHERE id = ? LIMIT 1')
-    .get(challengeId) as OtpChallengeRecord | undefined;
+    .get(baseId) as OtpChallengeRecord | undefined;
   if (local) return local;
 
   try {
-    const snap = await getDoc(doc(getFirestoreDb(), 'otp_verifications', challengeId));
-    if (!snap.exists()) return null;
-    const data = snap.data() as Record<string, unknown>;
-    const record: OtpChallengeRecord = {
-      id: String(data.id || challengeId),
-      channel: (data.channel === 'email' ? 'email' : 'phone') as OtpChannel,
-      target: String(data.target || ''),
-      otp_hash: String(data.otp_hash || ''),
-      verified: Number(data.verified || 0),
-      attempts: Number(data.attempts || 0),
-      expires_at: String(data.expires_at || ''),
-      created_at: String(data.created_at || new Date().toISOString()),
-    };
-    db.prepare(
-      `INSERT OR REPLACE INTO otp_verifications (id, channel, target, otp_hash, verified, attempts, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      record.id,
-      record.channel,
-      record.target,
-      record.otp_hash,
-      record.verified,
-      record.attempts,
-      record.expires_at,
-      record.created_at
-    );
-    return record;
+    const snap = await getDocRest('otp_verifications', baseId, 2500);
+    if (snap.exists && snap.data) {
+      const data = snap.data;
+      const record: OtpChallengeRecord = {
+        id: String(data.id || baseId),
+        channel: (data.channel === 'email' ? 'email' : 'phone') as OtpChannel,
+        target: String(data.target || ''),
+        otp_hash: String(data.otp_hash || ''),
+        verified: Number(data.verified || 0),
+        attempts: Number(data.attempts || 0),
+        expires_at: String(data.expires_at || ''),
+        created_at: String(data.created_at || new Date().toISOString()),
+      };
+      db.prepare(
+        `INSERT OR REPLACE INTO otp_verifications (id, channel, target, otp_hash, verified, attempts, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        record.id,
+        record.channel,
+        record.target,
+        record.otp_hash,
+        record.verified,
+        record.attempts,
+        record.expires_at,
+        record.created_at
+      );
+      return record;
+    }
   } catch {
-    return null;
+    // fallback to stateless signed challenge below
   }
+
+  const stateless = decodeStatelessChallenge(challengeId);
+  if (stateless) {
+    db.prepare(
+      `INSERT OR IGNORE INTO otp_verifications (id, channel, target, otp_hash, verified, attempts, expires_at, created_at)
+       VALUES (?, ?, ?, ?, 0, 0, ?, ?)`
+    ).run(
+      stateless.id,
+      stateless.channel,
+      stateless.target,
+      stateless.otp_hash,
+      stateless.expires_at,
+      stateless.created_at
+    );
+    return stateless;
+  }
+
+  return null;
 }
 
 function logOtpDelivery(params: {
@@ -198,16 +267,16 @@ export async function issueOtpChallenge(params: {
   previewOtp?: string;
   error?: string | null;
 }> {
-  const challengeId = generateId('otp');
+  const baseId = generateId('otp');
   const otp = generateSixDigitOtp();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES * 60_000).toISOString();
 
   const record: OtpChallengeRecord = {
-    id: challengeId,
+    id: baseId,
     channel: params.channel,
     target: params.target,
-    otp_hash: hashOtpCode(challengeId, otp),
+    otp_hash: hashOtpCode(baseId, otp),
     verified: 0,
     attempts: 0,
     expires_at: expiresAt,
@@ -215,6 +284,7 @@ export async function issueOtpChallenge(params: {
   };
 
   await persistChallenge(record, true);
+  const signedChallengeToken = encodeStatelessChallenge(record);
 
   if (params.channel === 'phone') {
     const smsText = `Karya Nirvahak verification code is ${otp}. Valid for ${OTP_EXPIRY_MINUTES} minutes. Do not share this OTP.`;
@@ -230,7 +300,7 @@ export async function issueOtpChallenge(params: {
       error: res.error,
     });
     return {
-      challengeId,
+      challengeId: signedChallengeToken,
       deliveryStatus: res.status,
       provider: res.provider,
       previewOtp: res.status === 'sent' ? undefined : otp,
@@ -271,7 +341,7 @@ export async function issueOtpChallenge(params: {
   });
 
   return {
-    challengeId,
+    challengeId: signedChallengeToken,
     deliveryStatus: res.status,
     provider: res.provider,
     previewOtp: res.status === 'sent' ? undefined : otp,
@@ -280,7 +350,7 @@ export async function issueOtpChallenge(params: {
 }
 
 /**
- * Validates a submitted 6-digit OTP against the persisted challenge and returns a signed verification JWT.
+ * Validates a submitted 6-digit OTP against the persisted/signed challenge and returns a verification JWT.
  */
 export async function validateOtpChallenge(params: {
   challengeId: string;
@@ -290,7 +360,7 @@ export async function validateOtpChallenge(params: {
 }): Promise<{ ok: true; verificationToken: string } | { ok: false; error: string; status: number }> {
   const cleanOtp = String(params.otp || '').replace(/\s+/g, '');
   if (!/^\d{6}$/.test(cleanOtp)) {
-    return { ok: false, error: 'Enter a valid 6-digit OTP.', status: 400 };
+    return { ok: false, error: 'Please enter a valid 6-digit OTP.', status: 400 };
   }
 
   const record = await getOtpChallenge(params.challengeId);

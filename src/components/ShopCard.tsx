@@ -20,11 +20,15 @@ export function ShopCard({ shop }: { shop: Shop }) {
         />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-900/60 via-transparent to-transparent" />
         <div className="absolute top-2.5 right-2.5 flex gap-1.5">
-          {shop.featured && (
+          {shop.temporaryClosed ? (
+            <span className="bg-rose-600 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-sm">
+              UNAVAILABLE
+            </span>
+          ) : shop.featured ? (
             <span className="bg-amber-400 text-slate-950 text-[10px] font-bold px-2 py-0.5 rounded-full">
               TOP PARTNER
             </span>
-          )}
+          ) : null}
           {shop.distanceKm !== undefined && (
             <span className="bg-white/95 text-slate-800 text-[11px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
               <MapPin className="w-3 h-3 text-blue-600" />

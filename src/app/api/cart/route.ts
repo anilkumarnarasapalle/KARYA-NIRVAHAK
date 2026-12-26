@@ -128,12 +128,23 @@ export async function POST(req: NextRequest) {
     const specs = body.specs && typeof body.specs === 'object' ? body.specs : {};
 
     const db = getDb();
-    const prod = db.prepare('SELECT id, shop_id, min_quantity, name FROM products WHERE id = ?').get(productId) as
-      | { id: string; shop_id: string; min_quantity: number; name: string }
+    const prod = db
+      .prepare(
+        `SELECT p.id, p.shop_id, p.min_quantity, p.name, s.temporary_closed, s.name AS shop_name
+         FROM products p JOIN shops s ON s.id = p.shop_id WHERE p.id = ?`
+      )
+      .get(productId) as
+      | { id: string; shop_id: string; min_quantity: number; name: string; temporary_closed: number; shop_name: string }
       | undefined;
 
     if (!prod) {
       return NextResponse.json({ error: 'Product not found.' }, { status: 404 });
+    }
+    if (prod.temporary_closed === 1) {
+      return NextResponse.json(
+        { error: `${prod.shop_name} is currently marked Unavailable and has paused incoming orders.` },
+        { status: 409 }
+      );
     }
     if (quantity < prod.min_quantity) {
       return NextResponse.json(

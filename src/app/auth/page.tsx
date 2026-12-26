@@ -6,6 +6,8 @@ import {
   ArrowLeft,
   BadgeCheck,
   CheckCircle2,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   Mail,
@@ -13,6 +15,7 @@ import {
   Phone,
   RefreshCw,
   Shield,
+  Sparkles,
   Store,
   User as UserIcon,
 } from 'lucide-react';
@@ -35,6 +38,7 @@ export default function AuthPage() {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [role, setRole] = useState<'customer' | 'vendor'>('customer');
   const [loading, setLoading] = useState(false);
+  const [showPass, setShowPass] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -70,45 +74,61 @@ export default function AuthPage() {
     setResendCooldown(0);
   };
 
+  const safeReadJson = async (res: Response): Promise<Record<string, unknown>> => {
+    try {
+      return (await res.json()) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  };
+
   const requestSignupOtps = async (channel: 'both' | 'phone' | 'email' = 'both') => {
-    const res = await fetch('/api/auth/send-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, phone, email: email.trim(), channel }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      toast(data.error || 'Could not send OTP', 'error');
+    try {
+      const res = await fetch('/api/auth/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, phone, email: email.trim(), channel }),
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok) {
+        toast(String(data.error || 'Could not send OTP. Please check your details.'), 'error');
+        return false;
+      }
+
+      const phoneData = data.phone as Record<string, unknown> | undefined;
+      const emailData = data.email as Record<string, unknown> | undefined;
+
+      if (phoneData) {
+        setPhoneOtpState({
+          challengeId: String(phoneData.challengeId),
+          target: String(phoneData.target),
+          deliveryStatus: String(phoneData.deliveryStatus),
+          provider: String(phoneData.provider),
+          previewOtp: phoneData.previewOtp ? String(phoneData.previewOtp) : undefined,
+          otpInput: '',
+          verifiedToken: '',
+        });
+      }
+      if (emailData) {
+        setEmailOtpState({
+          challengeId: String(emailData.challengeId),
+          target: String(emailData.target),
+          deliveryStatus: String(emailData.deliveryStatus),
+          provider: String(emailData.provider),
+          previewOtp: emailData.previewOtp ? String(emailData.previewOtp) : undefined,
+          otpInput: '',
+          verifiedToken: '',
+        });
+      } else if (channel === 'both' && !email.trim()) {
+        setEmailOtpState(null);
+      }
+
+      setResendCooldown(30);
+      return true;
+    } catch {
+      toast('Network error while sending OTP. Please try again.', 'error');
       return false;
     }
-
-    if (data.phone) {
-      setPhoneOtpState({
-        challengeId: data.phone.challengeId,
-        target: data.phone.target,
-        deliveryStatus: data.phone.deliveryStatus,
-        provider: data.phone.provider,
-        previewOtp: data.phone.previewOtp,
-        otpInput: '',
-        verifiedToken: '',
-      });
-    }
-    if (data.email) {
-      setEmailOtpState({
-        challengeId: data.email.challengeId,
-        target: data.email.target,
-        deliveryStatus: data.email.deliveryStatus,
-        provider: data.email.provider,
-        previewOtp: data.email.previewOtp,
-        otpInput: '',
-        verifiedToken: '',
-      });
-    } else if (channel === 'both' && !email.trim()) {
-      setEmailOtpState(null);
-    }
-
-    setResendCooldown(30);
-    return true;
   };
 
   const verifySingleChannelOtp = async (
@@ -133,17 +153,22 @@ export default function AuthPage() {
           otp: cleanOtp,
         }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok || !data.verificationToken) {
-        toast(data.error || `Invalid ${channel} OTP`, 'error');
+        toast(String(data.error || `Invalid ${channel} OTP`), 'error');
         return null;
       }
+      const token = String(data.verificationToken);
       if (channel === 'phone') {
-        setPhoneOtpState((prev) => (prev ? { ...prev, verifiedToken: data.verificationToken } : prev));
+        setPhoneOtpState((prev) => (prev ? { ...prev, verifiedToken: token } : prev));
       } else {
-        setEmailOtpState((prev) => (prev ? { ...prev, verifiedToken: data.verificationToken } : prev));
+        setEmailOtpState((prev) => (prev ? { ...prev, verifiedToken: token } : prev));
       }
-      return data.verificationToken as string;
+      toast(`${channel === 'phone' ? 'Mobile number' : 'Email'} verified!`, 'success');
+      return token;
+    } catch {
+      toast('Could not verify OTP due to connection error. Try again.', 'error');
+      return null;
     } finally {
       setVerifyingChannel(null);
     }
@@ -154,19 +179,27 @@ export default function AuthPage() {
     setLoading(true);
     try {
       if (mode === 'login') {
+        if (!identifier.trim() || !password) {
+          toast('Please enter your email or mobile number and password.', 'error');
+          return;
+        }
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ identifier, password }),
+          body: JSON.stringify({ identifier: identifier.trim(), password }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          toast(data.error || 'Login failed', 'error');
+        const data = await safeReadJson(res);
+        if (!res.ok || !data.user) {
+          toast(String(data.error || 'Sign in failed. Please check your credentials.'), 'error');
           return;
         }
+        const signedUser = data.user as { name: string; role: string };
         await refreshUser();
-        toast(`Welcome back, ${data.user.name}!`, 'success');
-        router.push(data.user.role === 'vendor' ? '/vendor' : data.user.role === 'admin' ? '/admin' : '/');
+        toast(`Welcome back, ${signedUser.name}!`, 'success');
+        router.refresh();
+        router.push(
+          signedUser.role === 'vendor' ? '/vendor' : signedUser.role === 'admin' ? '/admin' : '/'
+        );
         return;
       }
 
@@ -196,7 +229,6 @@ export default function AuthPage() {
         return;
       }
 
-      // Step 2: Verify any remaining unverified OTPs then create account
       if (!phoneOtpState) {
         toast('Mobile OTP session expired. Please request a new OTP.', 'error');
         setSignupStep('details');
@@ -217,14 +249,14 @@ export default function AuthPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name,
+          name: name.trim(),
           email: email.trim(),
-          phone,
+          phone: phone.trim(),
           phoneVerificationToken: phoneToken,
           emailVerificationToken: emailToken,
           password,
           role,
-          address,
+          address: address.trim(),
           city: selectedLoc.city,
           area: selectedLoc.area,
           pincode: selectedLoc.pincode,
@@ -232,14 +264,18 @@ export default function AuthPage() {
           lng: selectedLoc.lng,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        toast(data.error || 'Signup failed', 'error');
+      const data = await safeReadJson(res);
+      if (!res.ok || !data.user) {
+        toast(String(data.error || 'Could not create account. Please try again.'), 'error');
         return;
       }
+      const createdUser = data.user as { name: string };
       await refreshUser();
-      toast(`Verified & created! Welcome to Karya Nirvahak, ${data.user.name}.`, 'success');
+      toast(`Successfully created account! Welcome, ${createdUser.name}.`, 'success');
+      router.refresh();
       router.push(role === 'vendor' ? '/vendor' : '/');
+    } catch {
+      toast('Connection error while authenticating. Please try again.', 'error');
     } finally {
       setLoading(false);
     }
@@ -247,16 +283,35 @@ export default function AuthPage() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-8 sm:py-12 grid md:grid-cols-12 gap-8 items-start">
-      <div className="md:col-span-7 bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8">
-        <div className="flex gap-2 bg-slate-100 p-1 rounded-xl mb-6">
+      <div className="md:col-span-7 bg-white rounded-3xl border border-slate-200/90 shadow-lg p-6 sm:p-8 relative overflow-hidden">
+        <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-blue-600 via-violet-600 to-amber-500" />
+        <div className="mb-5 flex items-center justify-between gap-2">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900">
+              {mode === 'login' ? 'Welcome Back to Karya Nirvahak' : 'Create Your Account'}
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {mode === 'login'
+                ? 'Sign in with your registered email or mobile number'
+                : 'Quick 2-step registration with 6-digit OTP verification'}
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold border border-blue-200 shrink-0">
+            <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Instant Access
+          </span>
+        </div>
+
+        <div className="flex gap-2 bg-slate-100 p-1.5 rounded-2xl mb-6 border border-slate-200/60">
           <button
             type="button"
             onClick={() => {
               setMode('login');
               resetOtpFlow();
             }}
-            className={`flex-1 py-2 rounded-lg text-sm font-bold transition cursor-pointer ${
-              mode === 'login' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600'
+            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+              mode === 'login'
+                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Sign In
@@ -264,8 +319,10 @@ export default function AuthPage() {
           <button
             type="button"
             onClick={() => setMode('signup')}
-            className={`flex-1 py-2 rounded-lg text-sm font-bold transition cursor-pointer ${
-              mode === 'signup' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600'
+            className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+              mode === 'signup'
+                ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-md'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Create Account
@@ -280,29 +337,37 @@ export default function AuthPage() {
                   Email or Mobile Number
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Mail className="w-4 h-4 text-blue-600 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="you@example.com or 10-digit mobile"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:outline-none"
+                    className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 focus:outline-none"
                   />
                 </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Password</label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Lock className="w-4 h-4 text-violet-600 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
-                    type="password"
+                    type={showPass ? 'text' : 'password'}
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter password"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:outline-none"
+                    className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 focus:outline-none"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((v) => !v)}
+                    aria-label="Toggle password visibility"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
             </>
@@ -314,26 +379,26 @@ export default function AuthPage() {
                   <button
                     type="button"
                     onClick={() => setRole('customer')}
-                    className={`p-3 rounded-xl border text-left text-xs transition cursor-pointer ${
+                    className={`p-3.5 rounded-2xl border-2 text-left text-xs transition cursor-pointer ${
                       role === 'customer'
-                        ? 'border-blue-600 bg-blue-50 text-blue-800 font-bold'
-                        : 'border-slate-200 text-slate-600'
+                        ? 'border-blue-600 bg-blue-50 text-blue-900 font-bold shadow-sm'
+                        : 'border-slate-200 text-slate-600 hover:border-blue-200'
                     }`}
                   >
-                    <UserIcon className="w-4 h-4 mb-1" />
-                    Customer (Rent Items)
+                    <UserIcon className="w-4 h-4 mb-1.5 text-blue-600" />
+                    Customer (Rent &amp; Book Events)
                   </button>
                   <button
                     type="button"
                     onClick={() => setRole('vendor')}
-                    className={`p-3 rounded-xl border text-left text-xs transition cursor-pointer ${
+                    className={`p-3.5 rounded-2xl border-2 text-left text-xs transition cursor-pointer ${
                       role === 'vendor'
-                        ? 'border-violet-600 bg-violet-50 text-violet-800 font-bold'
-                        : 'border-slate-200 text-slate-600'
+                        ? 'border-violet-600 bg-violet-50 text-violet-900 font-bold shadow-sm'
+                        : 'border-slate-200 text-slate-600 hover:border-violet-200'
                     }`}
                   >
-                    <Store className="w-4 h-4 mb-1" />
-                    Business Owner (Rentals / Hall / Catering)
+                    <Store className="w-4 h-4 mb-1.5 text-violet-600" />
+                    Business Owner (Rentals / Hall / Catering / Studio)
                   </button>
                 </div>
               </div>
@@ -355,7 +420,7 @@ export default function AuthPage() {
                     Mobile Number * <span className="text-[11px] font-medium text-blue-600">(6-digit OTP)</span>
                   </label>
                   <div className="relative">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Phone className="w-4 h-4 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="tel"
                       required
@@ -386,15 +451,25 @@ export default function AuthPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Password *</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Min 6 characters"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:outline-none"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPass ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Min 6 characters"
+                      className="w-full px-3 pr-10 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPass((v) => !v)}
+                      aria-label="Toggle password visibility"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -449,7 +524,6 @@ export default function AuthPage() {
                 </button>
               </div>
 
-              {/* Mobile Number 6-Digit OTP Verification */}
               {phoneOtpState && (
                 <div className="rounded-2xl border border-slate-200 p-4 space-y-2.5 bg-white">
                   <div className="flex items-center justify-between gap-2">
@@ -495,27 +569,22 @@ export default function AuthPage() {
                       </div>
 
                       {phoneOtpState.previewOtp && (
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 text-[11px] text-blue-900">
-                            <span>
-                              SMS Preview OTP ({phoneOtpState.provider}):{' '}
-                              <strong className="font-mono text-sm tracking-widest">{phoneOtpState.previewOtp}</strong>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPhoneOtpState((prev) =>
-                                  prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
-                                )
-                              }
-                              className="font-bold underline cursor-pointer shrink-0"
-                            >
-                              Auto-fill
-                            </button>
-                          </div>
-                          <p className="text-[10px] text-slate-500 px-1">
-                            SMS gateway keys (`FAST2SMS_API_KEY` or Twilio) are not set on Vercel yet — use the preview OTP above to test now.
-                          </p>
+                        <div className="flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 text-[11px] text-blue-900">
+                          <span>
+                            SMS Preview OTP ({phoneOtpState.provider}):{' '}
+                            <strong className="font-mono text-sm tracking-widest">{phoneOtpState.previewOtp}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPhoneOtpState((prev) =>
+                                prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
+                              )
+                            }
+                            className="font-bold underline cursor-pointer shrink-0"
+                          >
+                            Auto-fill
+                          </button>
                         </div>
                       )}
                     </>
@@ -523,7 +592,6 @@ export default function AuthPage() {
                 </div>
               )}
 
-              {/* Optional Email 6-Digit OTP Verification */}
               {emailOtpState ? (
                 <div className="rounded-2xl border border-slate-200 p-4 space-y-2.5 bg-white">
                   <div className="flex items-center justify-between gap-2">
@@ -569,35 +637,30 @@ export default function AuthPage() {
                       </div>
 
                       {emailOtpState.previewOtp && (
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2 bg-violet-50 border border-violet-200 rounded-xl px-3 py-2 text-[11px] text-violet-900">
-                            <span>
-                              Email Preview OTP ({emailOtpState.provider}):{' '}
-                              <strong className="font-mono text-sm tracking-widest">{emailOtpState.previewOtp}</strong>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEmailOtpState((prev) =>
-                                  prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
-                                )
-                              }
-                              className="font-bold underline cursor-pointer shrink-0"
-                            >
-                              Auto-fill
-                            </button>
-                          </div>
-                          <p className="text-[10px] text-slate-500 px-1">
-                            Email credentials (`SMTP_USER` / `SMTP_PASS` or `RESEND_API_KEY`) are not set on Vercel yet — use the preview OTP above to test now.
-                          </p>
+                        <div className="flex items-center justify-between gap-2 bg-violet-50 border border-violet-200 rounded-xl px-3 py-2 text-[11px] text-violet-900">
+                          <span>
+                            Email Preview OTP ({emailOtpState.provider}):{' '}
+                            <strong className="font-mono text-sm tracking-widest">{emailOtpState.previewOtp}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEmailOtpState((prev) =>
+                                prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
+                              )
+                            }
+                            className="font-bold underline cursor-pointer shrink-0"
+                          >
+                            Auto-fill
+                          </button>
                         </div>
                       )}
                     </>
                   )}
                 </div>
               ) : (
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 flex items-center justify-between">
-                  <span>Email skipped (optional) — only mobile OTP verification is needed.</span>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
+                  Email skipped (optional) — only mobile OTP verification is needed.
                 </div>
               )}
 
@@ -622,10 +685,14 @@ export default function AuthPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow transition cursor-pointer disabled:opacity-60"
+            className={`w-full py-3.5 rounded-2xl text-white font-extrabold text-sm shadow-lg transition cursor-pointer disabled:opacity-60 ${
+              mode === 'login'
+                ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:brightness-110'
+                : 'bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:brightness-110'
+            }`}
           >
             {loading
-              ? 'Please wait...'
+              ? 'Processing...'
               : mode === 'login'
               ? 'Sign In to Karya Nirvahak'
               : signupStep === 'details'
@@ -636,8 +703,8 @@ export default function AuthPage() {
       </div>
 
       {/* Marketplace Benefits Panel */}
-      <div className="md:col-span-5 bg-gradient-to-br from-slate-900 to-indigo-950 text-white rounded-3xl p-6 space-y-4 shadow-xl">
-        <span className="inline-block text-[11px] font-bold uppercase tracking-wider bg-white/15 px-3 py-1 rounded-full text-amber-300">
+      <div className="md:col-span-5 bg-gradient-to-br from-indigo-950 via-violet-950 to-slate-900 text-white rounded-3xl p-6 sm:p-7 space-y-4 shadow-2xl border border-indigo-800/40">
+        <span className="inline-block text-[11px] font-bold uppercase tracking-wider bg-amber-400/20 px-3 py-1 rounded-full text-amber-300 border border-amber-400/30">
           Karya Nirvahak Marketplace
         </span>
         <h2 className="text-xl font-extrabold">One Account for Every Event Need</h2>
@@ -661,7 +728,7 @@ export default function AuthPage() {
             <div>
               <div className="font-bold text-white">Register Your Rental, Hall, Catering or Studio</div>
               <div className="text-[11px] text-slate-300 mt-0.5">
-                Create a Business Owner account to list inventory, receive advance payouts, and manage deliveries.
+                Create a Business Owner account to list inventory, manage shop availability, and receive advance payouts.
               </div>
             </div>
           </div>

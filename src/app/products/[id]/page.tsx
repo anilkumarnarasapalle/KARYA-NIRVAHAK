@@ -899,11 +899,18 @@ export default function ProductDetailsPage() {
               </div>
             </div>
 
+            {shop.temporaryClosed && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{shop.name} is currently marked Unavailable and has temporarily paused incoming orders.</span>
+              </div>
+            )}
+
             {/* CTA Buttons */}
             <div className="grid sm:grid-cols-2 gap-3 pt-1">
               <button
                 type="button"
-                disabled={submitting || overbooked || availQty === 0 || belowMin}
+                disabled={submitting || overbooked || availQty === 0 || belowMin || Boolean(shop.temporaryClosed)}
                 onClick={() => handleAddToCart(false)}
                 className="py-3.5 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50"
               >
@@ -911,7 +918,7 @@ export default function ProductDetailsPage() {
               </button>
               <button
                 type="button"
-                disabled={submitting || overbooked || availQty === 0 || belowMin}
+                disabled={submitting || overbooked || availQty === 0 || belowMin || Boolean(shop.temporaryClosed)}
                 onClick={() => handleAddToCart(true)}
                 className="py-3.5 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow transition cursor-pointer disabled:opacity-50"
               >

@@ -175,8 +175,8 @@ export async function POST(req: NextRequest) {
         address, city, area, pincode, lat, lng, phone, email, open_hours,
         delivery_available, delivery_base_charge, delivery_per_km, free_delivery_above,
         cancellation_policy, service_types, catering_diet_type,
-        bank_account_name, bank_name, bank_account_number, bank_ifsc, upi_id, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
+        bank_account_name, bank_name, bank_account_number, bank_ifsc, upi_id, verified, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'approved')`
     ).run(
       shopId,
       user.id,
@@ -215,10 +215,10 @@ export async function POST(req: NextRequest) {
       db.prepare(
         `INSERT INTO notifications (id, user_id, title, message, type, link)
          VALUES (?, ?, ?, ?, 'system', '/admin')`
-      ).run(generateId('not'), adm.id, 'New Shop Pending Approval', `${name} (${city}) applied for vendor approval.`);
+      ).run(generateId('not'), adm.id, 'New Shop Joined Karya Nirvahak', `${name} (${city}) is now active on the marketplace.`);
     }
 
-    logAudit(user.id, 'vendor', 'SHOP_REGISTERED', 'shop', shopId, `Registered shop ${name} (pending approval)`);
+    logAudit(user.id, 'vendor', 'SHOP_REGISTERED', 'shop', shopId, `Registered shop ${name} (auto-active)`);
     await flushFirestoreOutbox();
 
     const row = db.prepare('SELECT * FROM shops WHERE id = ?').get(shopId) as Record<string, unknown>;

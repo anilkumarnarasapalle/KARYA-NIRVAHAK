@@ -175,6 +175,14 @@ export async function POST(req: NextRequest) {
 
       for (const [shopId, items] of byShop.entries()) {
         shopIdx += 1;
+        const shopRow = db
+          .prepare('SELECT name, temporary_closed FROM shops WHERE id = ?')
+          .get(shopId) as { name: string; temporary_closed: number } | undefined;
+        if (!shopRow || shopRow.temporary_closed === 1) {
+          throw new Error(
+            `${shopRow?.name || 'This shop'} is currently Unavailable and not accepting new orders.`
+          );
+        }
         // 1. Atomic availability check inside transaction to prevent double-booking!
         let rentalSubtotal = 0;
         let setupTotal = 0;

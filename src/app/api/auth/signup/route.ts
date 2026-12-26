@@ -1,9 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
-import { flushFirestoreOutbox } from '@/database/firebaseSync';
+import {
+  flushFirestoreOutbox,
+  syncRowToFirestoreNow,
+  syncUserFromFirestoreByIdentifier,
+} from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
-import { syncFirebaseAuthAccount } from '@/lib/firebase';
-import { checkRateLimit, hashPassword, logAudit, mapUserRow, SESSION_COOKIE_NAME, signSessionToken } from '@/services/auth';
+import { syncFirebaseAuthRest } from '@/lib/firestoreRest';
+import {
+  checkRateLimit,
+  hashPassword,
+  logAudit,
+  mapUserRow,
+  SESSION_COOKIE_NAME,
+  signSessionToken,
+} from '@/services/auth';
 import { dispatchUserNotification } from '@/services/notifications';
 import {
   isValidOtpEmail,
@@ -18,7 +29,7 @@ import { generateId } from '@/utils/format';
 export async function POST(req: NextRequest) {
   ensureSeeded();
   const ip = req.headers.get('x-forwarded-for') || 'local';
-  if (!checkRateLimit(`signup:${ip}`, 20, 60_000)) {
+  if (!checkRateLimit(`signup:${ip}`, 25, 60_000)) {
     return NextResponse.json({ error: 'Too many signup attempts. Please wait a minute.' }, { status: 429 });
   }
 
@@ -71,16 +82,30 @@ export async function POST(req: NextRequest) {
     const db = getDb();
     const normalizedEmail = email || `${phone}@phone.karyanirvahak.in`;
 
-    const existingPhone = db
+    let existingPhone = db
       .prepare('SELECT id FROM users WHERE phone = ? OR phone = ? LIMIT 1')
       .get(phone, `+91${phone}`);
+    if (!existingPhone) {
+      const remoteByPhone = await syncUserFromFirestoreByIdentifier(phone, phone);
+      if (remoteByPhone) {
+        existingPhone = db
+          .prepare('SELECT id FROM users WHERE phone = ? OR phone = ? LIMIT 1')
+          .get(phone, `+91${phone}`);
+      }
+    }
     if (existingPhone) {
-      return NextResponse.json({ error: 'An account with this mobile number already exists.' }, { status: 409 });
+      return NextResponse.json({ error: 'Account already exists with this mobile number. Please sign in.' }, { status: 409 });
     }
 
-    const exists = db.prepare('SELECT id FROM users WHERE lower(email) = ? LIMIT 1').get(normalizedEmail);
+    let exists = db.prepare('SELECT id FROM users WHERE lower(email) = ? LIMIT 1').get(normalizedEmail);
+    if (!exists) {
+      const remoteByEmail = await syncUserFromFirestoreByIdentifier(normalizedEmail);
+      if (remoteByEmail) {
+        exists = db.prepare('SELECT id FROM users WHERE lower(email) = ? LIMIT 1').get(normalizedEmail);
+      }
+    }
     if (exists) {
-      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
+      return NextResponse.json({ error: 'Account already exists with this email address. Please sign in.' }, { status: 409 });
     }
 
     const resolved = resolveLocationQuery(pincode) || resolveLocationQuery(city);
@@ -89,7 +114,7 @@ export async function POST(req: NextRequest) {
 
     const userId = generateId('usr');
     const passwordHash = await hashPassword(password);
-    const firebaseUid = await syncFirebaseAuthAccount(normalizedEmail, password, name);
+    const firebaseUid = await syncFirebaseAuthRest(normalizedEmail, password, name);
 
     db.prepare(
       `INSERT INTO users (id, name, email, phone, password_hash, role, address, city, area, pincode, lat, lng, phone_verified, email_verified, firebase_uid, status)
@@ -112,6 +137,9 @@ export async function POST(req: NextRequest) {
       firebaseUid
     );
 
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
+    await syncRowToFirestoreNow('users', userId, row);
+
     await dispatchUserNotification({
       userId,
       title: 'Welcome to Karya Nirvahak!',
@@ -121,7 +149,7 @@ export async function POST(req: NextRequest) {
           : 'Your Karya Nirvahak account is verified and ready. Discover nearby rental shops, function halls, catering, and photo studios.',
       type: 'system',
       link: role === 'vendor' ? '/vendor' : '/explore',
-    });
+    }).catch(() => {});
 
     logAudit(
       userId,
@@ -131,9 +159,8 @@ export async function POST(req: NextRequest) {
       userId,
       `Registered as ${role} (phone verified: ${phone}${email ? `, email verified: ${email}` : ', email optional skipped'})`
     );
-    await flushFirestoreOutbox();
+    void flushFirestoreOutbox();
 
-    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
     const user = mapUserRow(row);
     const token = await signSessionToken({ userId: user.id, role: user.role });
 
@@ -141,6 +168,7 @@ export async function POST(req: NextRequest) {
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
     });

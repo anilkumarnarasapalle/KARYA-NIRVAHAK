@@ -1,14 +1,78 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Bell, Check, Database, Globe, Mail, MapPin, MessageSquare, Moon, Save, Send, Settings, Smartphone, Sun, User as UserIcon } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  AlertTriangle,
+  Bell,
+  Bot,
+  Calculator,
+  Check,
+  CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
+  Globe,
+  Heart,
+  Mail,
+  MapPin,
+  MessageSquare,
+  Moon,
+  Package,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Send,
+  Settings,
+  ShoppingCart,
+  Smartphone,
+  Sparkles,
+  Sun,
+  User as UserIcon,
+  Zap,
+} from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
+import { ImageUploader } from '@/components/ImageUploader';
 import { LANGUAGES } from '@/i18n/translations';
 import { PRESET_LOCATIONS } from '@/services/location';
-import { LanguageCode, ThemeMode } from '@/types';
+import { LanguageCode, Order, ThemeMode } from '@/types';
+
+interface ComplaintItem {
+  id: string;
+  orderNumber?: string;
+  type: string;
+  subject: string;
+  description: string;
+  status: string;
+  resolutionNote?: string | null;
+  createdAt: string;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 export default function SettingsPage() {
-  const { user, language, setLanguage, theme, setTheme, location, setLocation, refreshUser, toast } = useApp();
+  const {
+    user,
+    language,
+    setLanguage,
+    theme,
+    setTheme,
+    location,
+    setLocation,
+    cartCount,
+    wishlistIds,
+    assistantHidden,
+    setAssistantHidden,
+    autoRefreshEnabled,
+    setAutoRefreshEnabled,
+    lastRefreshedAt,
+    triggerLiveRefresh,
+    refreshUser,
+    toast,
+  } = useApp();
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -32,20 +96,54 @@ export default function SettingsPage() {
       createdAt: string;
     }>
   >([]);
-  const [fbStatus, setFbStatus] = useState<{
-    connected: boolean;
-    projectId: string;
-    pendingOutboxCount: number;
-    lastSyncAt: string | null;
-  } | null>(null);
+
+  // Activity & Raise Complaint state
+  const [myOrders, setMyOrders] = useState<Order[]>([]);
+  const [complaints, setComplaints] = useState<ComplaintItem[]>([]);
+  const [cmpType, setCmpType] = useState('quality_issue');
+  const [cmpOrderId, setCmpOrderId] = useState('');
+  const [cmpSubject, setCmpSubject] = useState('');
+  const [cmpDesc, setCmpDesc] = useState('');
+  const [cmpImages, setCmpImages] = useState<string[]>([]);
+  const [cmpSubmitting, setCmpSubmitting] = useState(false);
+
+  // Android APK download & PWA prompt state
+  const [apkDownloading, setApkDownloading] = useState(false);
+  const [apkReadyTick, setApkReadyTick] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  const loadComplaintsAndOrders = useCallback(async () => {
+    if (!user) return;
+    try {
+      const [cmpRes, ordRes, notifRes] = await Promise.all([
+        fetch('/api/complaints', { cache: 'no-store' }),
+        fetch('/api/orders?scope=customer', { cache: 'no-store' }),
+        fetch('/api/notifications', { cache: 'no-store' }),
+      ]);
+      if (cmpRes.ok) {
+        const cd = await cmpRes.json();
+        setComplaints(cd.complaints || []);
+      }
+      if (ordRes.ok) {
+        const od = await ordRes.json();
+        setMyOrders(od.orders || []);
+      }
+      if (notifRes.ok) {
+        const nd = await notifRes.json();
+        if (nd?.deliveries) setDeliveries(nd.deliveries);
+      }
+    } catch {
+      // ignore
+    }
+  }, [user]);
 
   useEffect(() => {
-    fetch('/api/firebase')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d) setFbStatus(d);
-      })
-      .catch(() => {});
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   }, []);
 
   useEffect(() => {
@@ -55,15 +153,10 @@ export default function SettingsPage() {
       setAddress(user.address);
       setNotifEmail(user.emailNotifications !== false);
       setNotifSms(user.smsNotifications !== false);
-      fetch('/api/notifications')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.deliveries) setDeliveries(d.deliveries);
-        })
-        .catch(() => {});
+      void loadComplaintsAndOrders();
     }
     setSelectedLocLabel(location.label);
-  }, [user, location.label]);
+  }, [user, location.label, loadComplaintsAndOrders]);
 
   const sendTestAlert = async () => {
     setSendingTest(true);
@@ -72,8 +165,7 @@ export default function SettingsPage() {
       const d = await res.json();
       if (res.ok) {
         toast('Test Email & SMS alerts dispatched to your registered contact details!', 'success');
-        const nr = await fetch('/api/notifications').then((r) => r.json());
-        if (nr.deliveries) setDeliveries(nr.deliveries);
+        void loadComplaintsAndOrders();
       } else {
         toast(d.error || 'Could not dispatch test alert', 'error');
       }
@@ -129,19 +221,166 @@ export default function SettingsPage() {
     }
   };
 
+  const handleComplaintSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      toast('Please sign in first to submit a complaint.', 'error');
+      return;
+    }
+    if (!cmpSubject.trim() || !cmpDesc.trim()) {
+      toast('Please enter both a complaint subject and description.', 'error');
+      return;
+    }
+    setCmpSubmitting(true);
+    try {
+      const matchedOrd = myOrders.find((o) => o.id === cmpOrderId);
+      const res = await fetch('/api/complaints', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: cmpType,
+          orderId: matchedOrd ? matchedOrd.id : null,
+          shopId: matchedOrd ? matchedOrd.shopId : null,
+          subject: cmpSubject.trim(),
+          description: cmpDesc.trim(),
+          evidenceImages: cmpImages,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        toast(d.error || 'Could not submit complaint.', 'error');
+        return;
+      }
+      toast('Complaint raised successfully! Admin team has been notified.', 'success');
+      setCmpSubject('');
+      setCmpDesc('');
+      setCmpOrderId('');
+      setCmpImages([]);
+      await loadComplaintsAndOrders();
+    } catch {
+      toast('Connection error submitting complaint. Please try again.', 'error');
+    } finally {
+      setCmpSubmitting(false);
+    }
+  };
+
+  const handleDownloadApk = async () => {
+    setApkDownloading(true);
+    setApkReadyTick(false);
+    try {
+      const checkRes = await fetch('/api/download-apk', { method: 'GET' });
+      if (!checkRes.ok) {
+        toast('APK download unavailable right now. Please try installing via PWA.', 'error');
+        return;
+      }
+      const blob = await checkRes.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = 'KaryaNirvahak.apk';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
+      setApkReadyTick(true);
+      toast('Downloading KaryaNirvahak.apk (Android App)!', 'success');
+    } catch {
+      // Fallback direct navigation
+      window.location.href = '/downloads/KaryaNirvahak.apk';
+      toast('Starting KaryaNirvahak.apk download...', 'info');
+    } finally {
+      setApkDownloading(false);
+    }
+  };
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow">
-          <Settings className="w-6 h-6" />
+      <div className="bg-gradient-to-r from-indigo-900 via-blue-800 to-violet-800 text-white rounded-3xl p-6 shadow-xl flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center shadow shrink-0">
+            <Settings className="w-6 h-6 text-amber-300" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-black">Settings, Orders &amp; Support Hub</h1>
+            <p className="text-xs sm:text-sm text-blue-100">
+              Manage your orders, wishlist, complaints, language, theme, auto-refresh, Help AI &amp; Android APK.
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">App Settings &amp; Preferences</h1>
-          <p className="text-xs sm:text-sm text-slate-500">
-            Customize your language, delivery location, account info, and notification preferences.
-          </p>
-        </div>
+        {user && (
+          <div className="text-xs bg-white/15 px-3.5 py-2 rounded-2xl border border-white/15">
+            <div className="font-bold">{user.name}</div>
+            <div className="text-[11px] text-amber-200 capitalize">{user.role} • {location.city}</div>
+          </div>
+        )}
       </div>
+
+      {/* Quick Customer Activity Shortcuts (My Orders, My Wishlist, Cart, Messages, etc.) */}
+      <section className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+        <h2 className="font-extrabold text-lg text-slate-900 flex items-center gap-2">
+          <Sparkles className="w-5 h-5 text-violet-600" /> My Account &amp; Quick Shortcuts
+        </h2>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+          {[
+            {
+              href: '/orders',
+              label: 'My Orders',
+              sub: user ? `${myOrders.length} bookings` : 'Track orders',
+              icon: Package,
+              grad: 'from-blue-600 to-indigo-600',
+            },
+            {
+              href: '/wishlist',
+              label: 'My Wishlist',
+              sub: `${wishlistIds.length} saved`,
+              icon: Heart,
+              grad: 'from-rose-500 to-pink-600',
+            },
+            {
+              href: '/cart',
+              label: 'My Cart',
+              sub: `${cartCount} items`,
+              icon: ShoppingCart,
+              grad: 'from-amber-500 to-orange-600',
+            },
+            {
+              href: '/messages',
+              label: 'Shop Chats',
+              sub: 'Messages',
+              icon: MessageSquare,
+              grad: 'from-violet-600 to-purple-600',
+            },
+            {
+              href: '/build-event',
+              label: 'Build Event',
+              sub: 'Smart pack',
+              icon: Sparkles,
+              grad: 'from-emerald-500 to-teal-600',
+            },
+            {
+              href: '/calculator',
+              label: 'Calculator',
+              sub: 'Cost estimate',
+              icon: Calculator,
+              grad: 'from-cyan-500 to-blue-600',
+            },
+          ].map((card) => (
+            <Link
+              key={card.href}
+              href={card.href}
+              className="rounded-2xl border border-slate-200 hover:border-blue-400 p-3.5 flex flex-col justify-between gap-2 bg-slate-50/70 hover:bg-white hover:shadow-md transition group"
+            >
+              <div className={`w-9 h-9 rounded-xl bg-gradient-to-br ${card.grad} text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition`}>
+                <card.icon className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="font-extrabold text-slate-900">{card.label}</div>
+                <div className="text-[11px] text-slate-500">{card.sub}</div>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
 
       {/* Appearance / Theme Mode Section */}
       <section className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
@@ -168,7 +407,7 @@ export default function SettingsPage() {
           <button
             type="button"
             onClick={() => {
-              setTheme('light' as ThemeMode);
+              void setTheme('light' as ThemeMode);
               toast('Switched to Light Mode', 'success');
             }}
             className={`p-4 rounded-2xl border text-left transition cursor-pointer flex items-center justify-between gap-4 ${
@@ -194,7 +433,7 @@ export default function SettingsPage() {
           <button
             type="button"
             onClick={() => {
-              setTheme('dark' as ThemeMode);
+              void setTheme('dark' as ThemeMode);
               toast('Switched to Dark Mode', 'success');
             }}
             className={`p-4 rounded-2xl border text-left transition cursor-pointer flex items-center justify-between gap-4 ${
@@ -271,6 +510,100 @@ export default function SettingsPage() {
               </button>
             );
           })}
+        </div>
+      </section>
+
+      {/* Live Auto-Refresh, Help AI Assistant & Performance Controls (Replaces Firestore Card) */}
+      <section className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shrink-0 shadow">
+              <Zap className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="font-extrabold text-base text-slate-900">
+                Smart Auto-Refresh &amp; Help Assistant Controls
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Keep orders, item availability &amp; prices automatically refreshed in real time and customize your floating Help AI widget.
+                {lastRefreshedAt ? ` • Last synced ${new Date(lastRefreshedAt).toLocaleTimeString()}` : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void triggerLiveRefresh(true)}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh Data Now
+          </button>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-3 text-xs">
+          <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
+            <div>
+              <div className="font-extrabold text-slate-900">Auto-Refresh Marketplace (Flipkart-Style)</div>
+              <div className="text-slate-500 mt-0.5">
+                Silently updates listings, cart &amp; order statuses when switching back or every 45s.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !autoRefreshEnabled;
+                setAutoRefreshEnabled(next);
+                toast(next ? 'Auto-Refresh enabled!' : 'Auto-Refresh paused.', 'info');
+              }}
+              className={`px-3.5 py-1.5 rounded-full font-bold shrink-0 cursor-pointer ${
+                autoRefreshEnabled
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              {autoRefreshEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                <Bot className="w-4 h-4 text-violet-600" /> Floating Help AI Assistant
+              </div>
+              <div className="text-slate-500 mt-0.5">
+                Drag it anywhere on screen or hide/show it anytime.
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !assistantHidden;
+                  setAssistantHidden(next);
+                  toast(next ? 'Help Assistant hidden.' : 'Help Assistant visible!', 'info');
+                }}
+                className={`px-3 py-1.5 rounded-xl font-bold flex items-center gap-1 cursor-pointer ${
+                  assistantHidden
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-rose-50 text-rose-700 border border-rose-200'
+                }`}
+              >
+                {assistantHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                {assistantHidden ? 'Show AI' : 'Hide AI'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAssistantHidden(false);
+                  window.dispatchEvent(new Event('kn-reset-assistant-pos'));
+                  toast('Help Assistant position reset to corner!', 'success');
+                }}
+                title="Reset dragged position"
+                className="p-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -399,38 +732,141 @@ export default function SettingsPage() {
         <button
           type="submit"
           disabled={saving}
-          className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center gap-2 shadow cursor-pointer disabled:opacity-60"
+          className="px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:brightness-110 text-white font-bold text-sm flex items-center gap-2 shadow cursor-pointer disabled:opacity-60"
         >
           <Save className="w-4 h-4" />
           {saving ? 'Saving...' : 'Save Preferences'}
         </button>
       </form>
 
-      {/* Connected Firebase Cloud Database Status */}
-      <section className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Database className="w-5 h-5" />
-          </div>
+      {/* Raise a Complaint & Dispute Tracking */}
+      <section id="complaint" className="bg-white rounded-3xl border border-rose-200/80 p-6 shadow-sm space-y-4">
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="font-extrabold text-base text-slate-900">
-              Firebase Cloud Firestore Connected
+            <h2 className="font-extrabold text-lg text-slate-900 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-rose-600" /> Raise a Complaint / Support Issue
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Project <span className="font-mono font-bold text-slate-700">{fbStatus?.projectId || 'karya-nirvahak'}</span>
-              {fbStatus?.lastSyncAt ? ` • Last synced ${new Date(fbStatus.lastSyncAt).toLocaleString()}` : ''}
+              Facing a delivery delay, damaged item, deposit issue, or vendor concern? File a complaint directly to the Admin Resolution team.
             </p>
           </div>
+          {complaints.length > 0 && (
+            <span className="text-xs font-bold px-3 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+              {complaints.length} Filed
+            </span>
+          )}
         </div>
-        <span
-          className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
-            fbStatus?.connected
-              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              : 'bg-slate-100 text-slate-600 border-slate-200'
-          }`}
-        >
-          {fbStatus?.connected ? '● Live Cloud Sync Active' : 'Connecting...'}
-        </span>
+
+        {!user ? (
+          <div className="bg-slate-50 rounded-2xl p-4 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-3 border border-slate-200">
+            <span>Sign in to submit an official complaint linked to your account or orders.</span>
+            <Link href="/auth" className="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold">
+              Sign In to Raise Complaint
+            </Link>
+          </div>
+        ) : (
+          <form onSubmit={handleComplaintSubmit} className="space-y-3 text-xs">
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Issue Category</label>
+                <select
+                  value={cmpType}
+                  onChange={(e) => setCmpType(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="quality_issue">Item Quality / Condition Issue</option>
+                  <option value="late_delivery">Late Delivery / Setup Delay</option>
+                  <option value="damage_dispute">Deposit / Damage Dispute</option>
+                  <option value="payment_refund">Advance / Refund Issue</option>
+                  <option value="shop_behavior">Shop Service Concern</option>
+                  <option value="app_issue">Website / APK Technical Bug</option>
+                  <option value="other">Other Complaint</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Related Order (Optional)</label>
+                <select
+                  value={cmpOrderId}
+                  onChange={(e) => setCmpOrderId(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="">General / Not linked to a specific order</option>
+                  {myOrders.map((ord) => (
+                    <option key={ord.id} value={ord.id}>
+                      {ord.orderNumber} — {ord.shopName} ({ord.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Complaint Subject *</label>
+              <input
+                type="text"
+                required
+                value={cmpSubject}
+                onChange={(e) => setCmpSubject(e.target.value)}
+                placeholder="Brief summary of the issue"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Detailed Description *</label>
+              <textarea
+                rows={3}
+                required
+                value={cmpDesc}
+                onChange={(e) => setCmpDesc(e.target.value)}
+                placeholder="Explain what happened, dates, items affected, and what resolution you expect..."
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Attach Photos (Optional)</label>
+              <ImageUploader images={cmpImages} onChange={setCmpImages} label="Upload Evidence" />
+            </div>
+
+            <button
+              type="submit"
+              disabled={cmpSubmitting}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:brightness-110 text-white font-bold flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <Send className="w-4 h-4" />
+              {cmpSubmitting ? 'Submitting Complaint...' : 'Submit Complaint to Admin'}
+            </button>
+          </form>
+        )}
+
+        {user && complaints.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <div className="text-xs font-extrabold text-slate-700 uppercase">Your Submitted Complaints</div>
+            {complaints.map((c) => (
+              <div key={c.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900">{c.subject}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                      c.status === 'open'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
+                    {c.status}
+                  </span>
+                </div>
+                <div className="text-slate-600">{c.description}</div>
+                {c.resolutionNote && (
+                  <div className="p-2 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    <strong>Admin Resolution:</strong> {c.resolutionNote}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Recent Email & SMS Notification Dispatches */}
@@ -456,25 +892,86 @@ export default function SettingsPage() {
         </section>
       )}
 
-      {/* Android APK & Mobile Install */}
-      <section className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-            <Smartphone className="w-5 h-5" />
+      {/* Enhanced Android APK & Mobile Install Section */}
+      <section
+        id="apk"
+        className="rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-950 text-white p-6 shadow-xl border border-indigo-700/50 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 text-slate-950 flex items-center justify-center shrink-0 shadow-lg">
+              <Smartphone className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-black text-lg">Karya Nirvahak Android App (APK)</h2>
+                <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">
+                  v1.0 • 5.0 MB • Verified Build
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 mt-1">
+                Package <span className="font-mono text-amber-300">com.karyanirvahak.app</span> • Auto-refresh enabled mobile app + PWA support.
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="font-extrabold text-base text-slate-900">Karya Nirvahak Android App (APK / PWA)</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Configured with Capacitor Android (<span className="font-mono">com.karyanirvahak.app</span>) &amp; installable PWA manifest.
-            </p>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={apkDownloading}
+              onClick={() => void handleDownloadApk()}
+              className="px-5 py-3 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:brightness-110 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg cursor-pointer disabled:opacity-60 transition active:scale-95"
+            >
+              {apkDownloading ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" /> Preparing APK...
+                </>
+              ) : apkReadyTick ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4" /> Download Started!
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4" /> Download Android APK
+                </>
+              )}
+            </button>
+
+            <a
+              href="/downloads/KaryaNirvahak.apk"
+              download="KaryaNirvahak.apk"
+              className="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/20 transition"
+            >
+              Direct Mirror Link
+            </a>
+
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await installPrompt.prompt();
+                  await installPrompt.userChoice;
+                  setInstallPrompt(null);
+                }}
+                className="px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer"
+              >
+                Install Web App (PWA)
+              </button>
+            )}
           </div>
         </div>
-        <a
-          href="/downloads/KaryaNirvahak.apk"
-          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
-        >
-          Download Android APK
-        </a>
+
+        <div className="grid sm:grid-cols-3 gap-2.5 text-[11px] text-slate-200 pt-2 border-t border-white/10">
+          <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
+            <strong>1. Tap Download Android APK</strong> — saves <span className="font-mono">KaryaNirvahak.apk</span> directly to your phone.
+          </div>
+          <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
+            <strong>2. Open APK &amp; Allow Browser Install</strong> — grant “Install unknown apps” permission if prompted by Android.
+          </div>
+          <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
+            <strong>3. Launch Karya Nirvahak</strong> — enjoy live auto-refresh, GPS shop maps, OTP login &amp; order tracking.
+          </div>
+        </div>
       </section>
     </div>
   );

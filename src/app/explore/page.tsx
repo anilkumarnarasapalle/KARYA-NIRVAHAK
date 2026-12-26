@@ -81,17 +81,25 @@ function ExploreContent() {
       ...(endDate ? { endDate } : {}),
     });
 
-    if (view === 'items') {
-      fetch(`/api/products?${params.toString()}`)
-        .then((r) => r.json())
-        .then((d) => setProducts(d.products || []))
-        .finally(() => setLoading(false));
-    } else {
-      fetch(`/api/shops?${params.toString()}`)
-        .then((r) => r.json())
-        .then((d) => setShops(d.shops || []))
-        .finally(() => setLoading(false));
-    }
+    const fetchData = (silent = false) => {
+      if (!silent) setLoading(true);
+      if (view === 'items') {
+        fetch(`/api/products?${params.toString()}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .then((d) => setProducts(d.products || []))
+          .finally(() => setLoading(false));
+      } else {
+        fetch(`/api/shops?${params.toString()}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .then((d) => setShops(d.shops || []))
+          .finally(() => setLoading(false));
+      }
+    };
+
+    fetchData(false);
+    const onLiveRefresh = () => fetchData(true);
+    window.addEventListener('kn-live-refresh', onLiveRefresh);
+    return () => window.removeEventListener('kn-live-refresh', onLiveRefresh);
   }, [
     view,
     location.lat,

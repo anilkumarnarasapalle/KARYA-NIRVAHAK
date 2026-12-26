@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
-import { flushFirestoreOutbox } from '@/database/firebaseSync';
+import {
+  flushFirestoreOutbox,
+  syncRowToFirestoreNow,
+  syncUserFromFirestoreByIdentifier,
+} from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
-import { syncFirebaseAuthAccount } from '@/lib/firebase';
+import { syncFirebaseAuthRest } from '@/lib/firestoreRest';
 import {
   checkRateLimit,
   logAudit,
@@ -16,7 +20,7 @@ import { normalizeOtpPhone } from '@/services/otp';
 export async function POST(req: NextRequest) {
   ensureSeeded();
   const ip = req.headers.get('x-forwarded-for') || 'local';
-  if (!checkRateLimit(`login:${ip}`, 30, 60_000)) {
+  if (!checkRateLimit(`login:${ip}`, 40, 60_000)) {
     return NextResponse.json({ error: 'Too many login attempts. Please wait a minute.' }, { status: 429 });
   }
 
@@ -31,12 +35,21 @@ export async function POST(req: NextRequest) {
 
     const db = getDb();
     const normalizedPhone = !identifier.includes('@') ? normalizeOtpPhone(identifier) : '';
-    const row = db
+    let row = db
       .prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR phone = ? LIMIT 1')
       .get(identifier, identifier, normalizedPhone || identifier) as Record<string, unknown> | undefined;
 
     if (!row) {
-      return NextResponse.json({ error: 'Invalid credentials.' }, { status: 401 });
+      const foundRemote = await syncUserFromFirestoreByIdentifier(identifier, normalizedPhone);
+      if (foundRemote) {
+        row = db
+          .prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR phone = ? LIMIT 1')
+          .get(identifier, identifier, normalizedPhone || identifier) as Record<string, unknown> | undefined;
+      }
+    }
+
+    if (!row) {
+      return NextResponse.json({ error: 'Account not found or invalid credentials.' }, { status: 401 });
     }
 
     if (row.status === 'suspended') {
@@ -48,32 +61,35 @@ export async function POST(req: NextRequest) {
 
     const valid = await verifyPassword(password, String(row.password_hash));
     if (!valid) {
-      return NextResponse.json({ error: 'Invalid credentials.' }, { status: 401 });
+      return NextResponse.json({ error: 'Incorrect password. Please check and try again.' }, { status: 401 });
     }
 
     let user = mapUserRow(row);
     if (!user.firebaseUid) {
-      const uid = await syncFirebaseAuthAccount(user.email, password, user.name);
+      const uid = await syncFirebaseAuthRest(user.email, password, user.name);
       if (uid) {
         db.prepare('UPDATE users SET firebase_uid = ? WHERE id = ?').run(uid, user.id);
-        await flushFirestoreOutbox();
         const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as Record<string, unknown>;
         user = mapUserRow(updatedRow);
+        void syncRowToFirestoreNow('users', user.id, updatedRow);
       }
     }
+
     const token = await signSessionToken({ userId: user.id, role: user.role });
-    logAudit(user.id, user.role, 'USER_LOGIN', 'user', user.id, `Signed in via password`);
+    logAudit(user.id, user.role, 'USER_LOGIN', 'user', user.id, 'Signed in via password');
+    void flushFirestoreOutbox();
 
     const res = NextResponse.json({ user });
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
     });
     return res;
   } catch (err) {
     console.error('Login error:', err);
-    return NextResponse.json({ error: 'Authentication failed.' }, { status: 500 });
+    return NextResponse.json({ error: 'Authentication failed. Please try again.' }, { status: 500 });
   }
 }

@@ -1,6 +1,8 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { PRESET_LOCATIONS } from '@/services/location';
 import { getFirebaseAnalytics } from '@/lib/firebase';
 import { LanguageCode, Notification, Product, ThemeMode, User, UserLocation } from '@/types';
@@ -35,11 +37,18 @@ interface AppContextValue {
   refreshNotifications: () => Promise<void>;
   markNotificationRead: (id?: string) => Promise<void>;
   toast: (message: string, type?: 'success' | 'error' | 'info') => void;
+  assistantHidden: boolean;
+  setAssistantHidden: (hidden: boolean) => void;
+  autoRefreshEnabled: boolean;
+  setAutoRefreshEnabled: (enabled: boolean) => void;
+  lastRefreshedAt: string | null;
+  triggerLiveRefresh: (manual?: boolean) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [location, setLocationState] = useState<UserLocation>(PRESET_LOCATIONS[0]);
@@ -51,18 +60,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [assistantHidden, setAssistantHiddenState] = useState(false);
+  const [autoRefreshEnabled, setAutoRefreshEnabledState] = useState(true);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
+  const lastRefreshMsRef = useRef<number>(Date.now());
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
 
   const toast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
     const id = `${Date.now()}_${Math.random()}`;
-    setToasts((prev) => [...prev, { id, message, type }]);
+    setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
+    }, 3800);
   }, []);
 
   const refreshCart = useCallback(async () => {
     try {
-      const res = await fetch('/api/cart');
+      const res = await fetch('/api/cart', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setCartCount((data.items || []).length);
@@ -74,7 +91,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshWishlist = useCallback(async () => {
     try {
-      const res = await fetch('/api/wishlist');
+      const res = await fetch('/api/wishlist', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setWishlistIds(data.productIds || []);
@@ -86,7 +103,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshNotifications = useCallback(async () => {
     try {
-      const res = await fetch('/api/notifications');
+      const res = await fetch('/api/notifications', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setNotifications(data.notifications || []);
@@ -99,7 +116,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/me');
+      const res = await fetch('/api/auth/me', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setUser(data.user || null);
@@ -108,6 +125,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAuthLoading(false);
     }
   }, []);
+
+  const triggerLiveRefresh = useCallback(
+    async (manual = false) => {
+      const activeEl = document.activeElement?.tagName;
+      if (!manual && (activeEl === 'INPUT' || activeEl === 'TEXTAREA' || activeEl === 'SELECT')) {
+        return;
+      }
+      lastRefreshMsRef.current = Date.now();
+      setLastRefreshedAt(new Date().toISOString());
+      window.dispatchEvent(new Event('kn-live-refresh'));
+      await refreshUser();
+      if (user) {
+        await Promise.all([refreshCart(), refreshWishlist(), refreshNotifications()]);
+      }
+      router.refresh();
+      if (manual) {
+        toast('Marketplace & account data refreshed!', 'success');
+      }
+    },
+    [refreshUser, refreshCart, refreshWishlist, refreshNotifications, router, user, toast]
+  );
 
   useEffect(() => {
     try {
@@ -120,9 +158,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setThemeState(savedTheme);
         document.documentElement.classList.toggle('dark', savedTheme === 'dark');
       }
+      const savedHidden = localStorage.getItem('kn_assistant_hidden');
+      if (savedHidden === '1') setAssistantHiddenState(true);
+      const savedAutoRefresh = localStorage.getItem('kn_auto_refresh');
+      if (savedAutoRefresh === '0') setAutoRefreshEnabledState(false);
     } catch {
       // ignore
     }
+    setLastRefreshedAt(new Date().toISOString());
     refreshUser();
     void getFirebaseAnalytics().then(async (analytics) => {
       if (!analytics) return;
@@ -134,6 +177,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     });
   }, [refreshUser]);
+
+  // Flipkart-style automatic silent background & focus refresh
+  useEffect(() => {
+    if (!autoRefreshEnabled) return;
+
+    const handleVisibleOrOnline = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastRefreshMsRef.current > 15_000) {
+        void triggerLiveRefresh(false);
+      }
+    };
+
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void triggerLiveRefresh(false);
+      }
+    }, 45_000);
+
+    window.addEventListener('focus', handleVisibleOrOnline);
+    window.addEventListener('online', handleVisibleOrOnline);
+    document.addEventListener('visibilitychange', handleVisibleOrOnline);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', handleVisibleOrOnline);
+      window.removeEventListener('online', handleVisibleOrOnline);
+      document.removeEventListener('visibilitychange', handleVisibleOrOnline);
+    };
+  }, [autoRefreshEnabled, triggerLiveRefresh]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -168,6 +239,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUnreadCount(0);
     }
   }, [user, refreshCart, refreshWishlist, refreshNotifications]);
+
+  const setAssistantHidden = useCallback((hidden: boolean) => {
+    setAssistantHiddenState(hidden);
+    try {
+      localStorage.setItem('kn_assistant_hidden', hidden ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setAutoRefreshEnabled = useCallback((enabled: boolean) => {
+    setAutoRefreshEnabledState(enabled);
+    try {
+      localStorage.setItem('kn_auto_refresh', enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const setTheme = useCallback(
     async (mode: ThemeMode) => {
@@ -321,27 +410,63 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         refreshNotifications,
         markNotificationRead,
         toast,
+        assistantHidden,
+        setAssistantHidden,
+        autoRefreshEnabled,
+        setAutoRefreshEnabled,
+        lastRefreshedAt,
+        triggerLiveRefresh,
       }}
     >
       <AutoTranslator language={language} />
       {children}
-      {/* Toast Stack */}
-      <div className="fixed bottom-20 md:bottom-6 right-4 z-[100] flex flex-col gap-2 max-w-sm pointer-events-none">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={`pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white flex items-center gap-2 transition-all ${
-              t.type === 'success'
-                ? 'bg-emerald-600'
-                : t.type === 'error'
-                ? 'bg-rose-600'
-                : 'bg-slate-900'
-            }`}
-          >
-            <span>{t.message}</span>
-          </div>
-        ))}
-      </div>
+
+      {/* Centered Dynamic In-App Notification Popups */}
+      {toasts.length > 0 && (
+        <div
+          data-no-translate="true"
+          className="fixed inset-x-0 top-1/2 -translate-y-1/2 z-[200] flex flex-col items-center justify-center gap-2.5 px-4 pointer-events-none"
+        >
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              role="status"
+              aria-live="polite"
+              className={`pointer-events-auto w-full max-w-md px-5 py-4 rounded-2xl shadow-2xl border-2 backdrop-blur-md flex items-center gap-3.5 transition-all animate-kn-pop ${
+                t.type === 'success'
+                  ? 'bg-emerald-600/95 border-emerald-300 text-white'
+                  : t.type === 'error'
+                  ? 'bg-rose-600/95 border-rose-300 text-white'
+                  : 'bg-indigo-950/95 border-indigo-400 text-white'
+              }`}
+            >
+              <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                {t.type === 'success' ? (
+                  <CheckCircle2 className="w-5 h-5 text-white" />
+                ) : t.type === 'error' ? (
+                  <AlertCircle className="w-5 h-5 text-white" />
+                ) : (
+                  <Info className="w-5 h-5 text-amber-300" />
+                )}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[11px] font-black uppercase tracking-wider opacity-85">
+                  {t.type === 'success' ? 'Success' : t.type === 'error' ? 'Attention Required' : 'Update'}
+                </div>
+                <div className="text-sm font-bold leading-snug">{t.message}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissToast(t.id)}
+                aria-label="Dismiss notification"
+                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 transition cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </AppContext.Provider>
   );
 }

@@ -103,26 +103,33 @@ export default function HomePage() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    fetch(`/api/marketplace?lat=${location.lat}&lng=${location.lng}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (cancelled) return;
-        setCategories(data.categories || []);
-        setBanners(data.banners || []);
-        setCoupons(data.coupons || []);
-        setNearbyShops(data.nearbyShops || []);
-        setBestRatedShops(data.bestRatedShops || []);
-        setFeaturedHalls(data.featuredHalls || []);
-        setFeaturedCatering(data.featuredCatering || []);
-        setFeaturedStudios(data.featuredStudios || []);
-        setTopRatedStudios(data.topRatedStudios || []);
-        setTrendingRentals(data.trendingRentals || []);
-        setRecentlyAdded(data.recentlyAdded || []);
-      })
-      .finally(() => !cancelled && setLoading(false));
+    const fetchMarketplace = (showSkeleton: boolean) => {
+      if (showSkeleton) setLoading(true);
+      fetch(`/api/marketplace?lat=${location.lat}&lng=${location.lng}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((data) => {
+          if (cancelled) return;
+          setCategories(data.categories || []);
+          setBanners(data.banners || []);
+          setCoupons(data.coupons || []);
+          setNearbyShops(data.nearbyShops || []);
+          setBestRatedShops(data.bestRatedShops || []);
+          setFeaturedHalls(data.featuredHalls || []);
+          setFeaturedCatering(data.featuredCatering || []);
+          setFeaturedStudios(data.featuredStudios || []);
+          setTopRatedStudios(data.topRatedStudios || []);
+          setTrendingRentals(data.trendingRentals || []);
+          setRecentlyAdded(data.recentlyAdded || []);
+        })
+        .finally(() => !cancelled && setLoading(false));
+    };
+
+    fetchMarketplace(true);
+    const onLiveRefresh = () => fetchMarketplace(false);
+    window.addEventListener('kn-live-refresh', onLiveRefresh);
     return () => {
       cancelled = true;
+      window.removeEventListener('kn-live-refresh', onLiveRefresh);
     };
   }, [location.lat, location.lng]);
 

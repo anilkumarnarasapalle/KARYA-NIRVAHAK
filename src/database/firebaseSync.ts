@@ -1,15 +1,13 @@
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  setDoc,
-  writeBatch,
-} from 'firebase/firestore';
 import { getDb } from './db';
-import { firebaseConfig, firestoreDb } from '@/lib/firebase';
+import { firebaseConfig } from '@/lib/firebase';
+import {
+  BatchWriteOp,
+  commitBatchRest,
+  getDocRest,
+  listCollectionRest,
+  queryEqualsRest,
+  setDocRest,
+} from '@/lib/firestoreRest';
 
 export const SYNC_TABLES = [
   'users',
@@ -108,6 +106,100 @@ function isSyncTable(name: string): name is SyncTableName {
 }
 
 /**
+ * Upserts a single SQLite record from Firestore data without triggering outbox re-queues.
+ */
+function upsertSqliteQuiet(table: SyncTableName, docData: Record<string, unknown>) {
+  const db = getDb();
+  const colInfos = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  const validCols = new Set(colInfos.map((c) => c.name));
+  const clean = deserializeDocForSqlite(table, docData, validCols);
+  const cols = Object.keys(clean);
+  if (cols.length === 0) return;
+
+  db.pragma('foreign_keys = OFF');
+  try {
+    const tx = db.transaction(() => {
+      db.prepare(
+        "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '1')"
+      ).run();
+      const placeholders = cols.map(() => '?').join(', ');
+      db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`).run(
+        ...cols.map((c) => clean[c])
+      );
+      db.prepare(
+        "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '0')"
+      ).run();
+    });
+    tx();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+}
+
+/**
+ * Immediately persists a single row to Cloud Firestore via fast REST API (non-fatal on offline).
+ */
+export async function syncRowToFirestoreNow(
+  table: SyncTableName,
+  rowId: string,
+  row: Record<string, unknown>
+): Promise<boolean> {
+  try {
+    return await setDocRest(table, rowId, serializeRowForFirestore(table, row), 3200);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Hydrates a specific user from Cloud Firestore into local SQLite on cold serverless instances.
+ */
+export async function syncUserFromFirestoreById(userId: string): Promise<boolean> {
+  try {
+    const { exists, data } = await getDocRest('users', userId, 3000);
+    if (!exists || !data) return false;
+    upsertSqliteQuiet('users', { id: userId, ...data });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Finds a user in Cloud Firestore by email or phone and caches them in local SQLite.
+ */
+export async function syncUserFromFirestoreByIdentifier(
+  identifier: string,
+  normalizedPhone?: string
+): Promise<boolean> {
+  try {
+    const clean = identifier.trim().toLowerCase();
+    if (clean.includes('@')) {
+      const matches = await queryEqualsRest('users', 'email', clean, 2, 3000);
+      if (matches.length > 0) {
+        upsertSqliteQuiet('users', { id: matches[0].id, ...matches[0].data });
+        return true;
+      }
+      return false;
+    }
+
+    const candidates = Array.from(
+      new Set([normalizedPhone || clean, clean, clean.replace(/\D/g, '')].filter(Boolean))
+    );
+    for (const phoneVal of candidates) {
+      const matches = await queryEqualsRest('users', 'phone', phoneVal, 2, 3000);
+      if (matches.length > 0) {
+        upsertSqliteQuiet('users', { id: matches[0].id, ...matches[0].data });
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Schedules a debounced non-blocking flush of SQLite `_firestore_outbox` changes to Cloud Firestore.
  */
 export function scheduleFirestoreFlush() {
@@ -115,27 +207,30 @@ export function scheduleFirestoreFlush() {
   flushTimer = setTimeout(() => {
     flushTimer = null;
     void flushFirestoreOutbox();
-  }, 25);
+  }, 50);
 }
 
 global.__firestoreScheduleFlush = scheduleFirestoreFlush;
 
 /**
- * Flushes all pending `_firestore_outbox` mutations to Cloud Firestore in atomic batches.
+ * Flushes pending `_firestore_outbox` mutations to Cloud Firestore via bounded REST batch commits.
  */
 export async function flushFirestoreOutbox(): Promise<{ flushed: number }> {
   if (global.__firestoreFlushPromise) {
-    await global.__firestoreFlushPromise;
+    await Promise.race([
+      global.__firestoreFlushPromise,
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
     return { flushed: 0 };
   }
 
   let totalFlushed = 0;
   const run = async () => {
     const db = getDb();
-    while (true) {
+    for (let pass = 0; pass < 3; pass++) {
       const pending = db
         .prepare(
-          'SELECT seq, table_name, row_id, op FROM _firestore_outbox ORDER BY seq ASC LIMIT 400'
+          'SELECT seq, table_name, row_id, op FROM _firestore_outbox ORDER BY seq ASC LIMIT 300'
         )
         .all() as Array<{ seq: number; table_name: string; row_id: string; op: 'upsert' | 'delete' }>;
 
@@ -153,30 +248,29 @@ export async function flushFirestoreOutbox(): Promise<{ flushed: number }> {
         });
       }
 
-      const batch = writeBatch(firestoreDb);
-      let opsCount = 0;
-
+      const ops: BatchWriteOp[] = [];
       for (const item of latestMap.values()) {
-        const ref = doc(firestoreDb, item.table, item.id);
         if (item.op === 'delete') {
-          batch.delete(ref);
-          opsCount++;
+          ops.push({ op: 'delete', collection: item.table, id: item.id });
         } else {
           const row = db
             .prepare(`SELECT * FROM ${item.table} WHERE id = ?`)
             .get(item.id) as Record<string, unknown> | undefined;
           if (row) {
-            batch.set(ref, serializeRowForFirestore(item.table, row));
-            opsCount++;
+            ops.push({
+              op: 'upsert',
+              collection: item.table,
+              id: item.id,
+              data: serializeRowForFirestore(item.table, row),
+            });
           } else {
-            batch.delete(ref);
-            opsCount++;
+            ops.push({ op: 'delete', collection: item.table, id: item.id });
           }
         }
       }
 
-      if (opsCount > 0) {
-        await batch.commit();
+      if (ops.length > 0) {
+        await commitBatchRest(ops, 4000);
       }
 
       db.prepare('DELETE FROM _firestore_outbox WHERE seq <= ?').run(maxSeq);
@@ -186,11 +280,14 @@ export async function flushFirestoreOutbox(): Promise<{ flushed: number }> {
   };
 
   global.__firestoreFlushPromise = run().catch((err) => {
-    console.error('[FirebaseSync] Outbox flush error:', err);
+    console.warn('[FirebaseSync] Outbox flush skipped/offline:', err instanceof Error ? err.message : err);
   });
 
   try {
-    await global.__firestoreFlushPromise;
+    await Promise.race([
+      global.__firestoreFlushPromise,
+      new Promise<void>((resolve) => setTimeout(resolve, 3500)),
+    ]);
   } finally {
     global.__firestoreFlushPromise = undefined;
   }
@@ -199,7 +296,7 @@ export async function flushFirestoreOutbox(): Promise<{ flushed: number }> {
 }
 
 /**
- * Pushes every table from SQLite to Cloud Firestore in batched writes and marks metadata initialized.
+ * Pushes every table from SQLite to Cloud Firestore in REST batched writes.
  */
 export async function pushAllTablesToFirestore(): Promise<Record<string, number>> {
   const db = getDb();
@@ -210,39 +307,40 @@ export async function pushAllTablesToFirestore(): Promise<Record<string, number>
     const activeIds = new Set(rows.map((r) => String(r.id)));
     counts[table] = rows.length;
 
-    // Prune stale docs from Cloud Firestore that were removed locally
-    const existingSnap = await getDocs(collection(firestoreDb, table));
-    const staleRefs = existingSnap.docs.filter((d) => !activeIds.has(d.id)).map((d) => d.ref);
-    for (let i = 0; i < staleRefs.length; i += 400) {
-      const delBatch = writeBatch(firestoreDb);
-      for (const ref of staleRefs.slice(i, i + 400)) {
-        delBatch.delete(ref);
+    const existingDocs = await listCollectionRest(table, 300, 4500);
+    const ops: BatchWriteOp[] = [];
+    for (const d of existingDocs) {
+      if (!activeIds.has(d.id)) {
+        ops.push({ op: 'delete', collection: table, id: d.id });
       }
-      await delBatch.commit();
     }
-
-    for (let i = 0; i < rows.length; i += 400) {
-      const chunk = rows.slice(i, i + 400);
-      const batch = writeBatch(firestoreDb);
-      for (const row of chunk) {
-        const id = String(row.id);
-        batch.set(doc(firestoreDb, table, id), serializeRowForFirestore(table, row));
-      }
-      await batch.commit();
+    for (const row of rows) {
+      ops.push({
+        op: 'upsert',
+        collection: table,
+        id: String(row.id),
+        data: serializeRowForFirestore(table, row),
+      });
+    }
+    if (ops.length > 0) {
+      await commitBatchRest(ops, 4500);
     }
   }
 
   const now = new Date().toISOString();
-  const metaBatch = writeBatch(firestoreDb);
-  metaBatch.set(doc(firestoreDb, '_metadata', 'bootstrap'), {
-    initialized: true,
-    appName: 'Karya Nirvahak',
-    projectId: firebaseConfig.projectId,
-    collections: [...SYNC_TABLES],
-    rowCounts: counts,
-    updatedAt: now,
-  });
-  await metaBatch.commit();
+  await setDocRest(
+    '_metadata',
+    'bootstrap',
+    {
+      initialized: true,
+      appName: 'Karya Nirvahak',
+      projectId: firebaseConfig.projectId,
+      collections: [...SYNC_TABLES],
+      rowCounts: counts,
+      updatedAt: now,
+    },
+    3500
+  );
 
   db.prepare('DELETE FROM _firestore_outbox').run();
   global.__firestoreLastSyncAt = now;
@@ -259,7 +357,7 @@ export async function hydrateFromFirestore(): Promise<Record<string, number>> {
   const snapshots = await Promise.all(
     SYNC_TABLES.map(async (table) => ({
       table,
-      snap: await getDocs(collection(firestoreDb, table)),
+      docs: await listCollectionRest(table, 300, 4500).catch(() => []),
     }))
   );
 
@@ -272,15 +370,15 @@ export async function hydrateFromFirestore(): Promise<Record<string, number>> {
         "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '1')"
       ).run();
 
-      for (const { table, snap } of snapshots) {
-        counts[table] = snap.size;
-        if (snap.empty) continue;
+      for (const { table, docs } of snapshots) {
+        counts[table] = docs.length;
+        if (docs.length === 0) continue;
 
         const colInfos = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
         const validCols = new Set(colInfos.map((c) => c.name));
 
-        for (const d of snap.docs) {
-          const clean = deserializeDocForSqlite(table, { id: d.id, ...d.data() }, validCols);
+        for (const d of docs) {
+          const clean = deserializeDocForSqlite(table, { id: d.id, ...d.data }, validCols);
           const cols = Object.keys(clean);
           if (cols.length === 0) continue;
           const placeholders = cols.map(() => '?').join(', ');
@@ -305,34 +403,37 @@ export async function hydrateFromFirestore(): Promise<Record<string, number>> {
 }
 
 /**
- * Pushes a single SQLite table to Cloud Firestore (used to restore accidentally deleted collections).
+ * Pushes a single SQLite table to Cloud Firestore.
  */
 export async function pushSingleTableToFirestore(table: SyncTableName): Promise<number> {
   const db = getDb();
   const rows = db.prepare(`SELECT * FROM ${table}`).all() as Array<Record<string, unknown>>;
-  for (let i = 0; i < rows.length; i += 400) {
-    const chunk = rows.slice(i, i + 400);
-    const batch = writeBatch(firestoreDb);
-    for (const row of chunk) {
-      batch.set(doc(firestoreDb, table, String(row.id)), serializeRowForFirestore(table, row));
-    }
-    await batch.commit();
+  const ops: BatchWriteOp[] = rows.map((row) => ({
+    op: 'upsert',
+    collection: table,
+    id: String(row.id),
+    data: serializeRowForFirestore(table, row),
+  }));
+  if (ops.length > 0) {
+    await commitBatchRest(ops, 4500);
   }
-  await setDoc(
-    doc(firestoreDb, '_metadata', 'bootstrap'),
+  await setDocRest(
+    '_metadata',
+    'bootstrap',
     {
+      initialized: true,
+      appName: 'Karya Nirvahak',
+      projectId: firebaseConfig.projectId,
       updatedAt: new Date().toISOString(),
-      rowCounts: { [table]: rows.length },
     },
-    { merge: true }
+    3000
   );
   global.__firestoreLastSyncAt = new Date().toISOString();
   return rows.length;
 }
 
 /**
- * Ensures Cloud Firestore is bootstrapped on initial startup and syncs pending mutations.
- * Automatically restores core catalog collections (`shops`, `categories`, `products`) if accidentally deleted.
+ * Ensures Cloud Firestore is bootstrapped on startup using bounded REST calls (never hangs serverless).
  */
 export async function ensureFirestoreBootstrapped(
   preferPullIfSeededFromScratch = false
@@ -345,13 +446,13 @@ export async function ensureFirestoreBootstrapped(
 
   global.__firestoreBootstrapPromise = (async () => {
     try {
-      const metaSnap = await getDoc(doc(firestoreDb, '_metadata', 'bootstrap'));
-      if (!metaSnap.exists()) {
+      const metaSnap = await getDocRest('_metadata', 'bootstrap', 3000);
+      if (!metaSnap.exists) {
         await pushAllTablesToFirestore();
       } else {
         for (const coreTable of ['categories', 'shops', 'products'] as const) {
-          const checkSnap = await getDocs(query(collection(firestoreDb, coreTable), limit(1)));
-          if (checkSnap.empty) {
+          const docs = await listCollectionRest(coreTable, 1, 2500);
+          if (docs.length === 0) {
             await pushSingleTableToFirestore(coreTable);
           }
         }
@@ -363,12 +464,15 @@ export async function ensureFirestoreBootstrapped(
         }
       }
     } catch (err) {
-      console.error('[FirebaseSync] Bootstrap sync warning:', err);
+      console.warn('[FirebaseSync] Bootstrap sync warning:', err instanceof Error ? err.message : err);
     }
   })();
 
   try {
-    await global.__firestoreBootstrapPromise;
+    await Promise.race([
+      global.__firestoreBootstrapPromise,
+      new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+    ]);
   } finally {
     if (!global.__firestoreBootstrapped) {
       global.__firestoreBootstrapPromise = undefined;
@@ -377,7 +481,7 @@ export async function ensureFirestoreBootstrapped(
 }
 
 /**
- * Returns live Firebase Firestore connectivity, collection document counts, and sync queue metrics.
+ * Returns live Firebase Firestore connectivity and sync queue metrics.
  */
 export async function getFirestoreStatus() {
   global.__firestoreScheduleFlush = scheduleFirestoreFlush;
@@ -398,9 +502,9 @@ export async function getFirestoreStatus() {
   let errorMessage: string | null = null;
 
   try {
-    const metaSnap = await getDoc(doc(firestoreDb, '_metadata', 'bootstrap'));
+    const metaSnap = await getDocRest('_metadata', 'bootstrap', 3000);
     firestoreConnected = true;
-    bootstrapMeta = metaSnap.exists() ? (metaSnap.data() as Record<string, unknown>) : null;
+    bootstrapMeta = metaSnap.exists ? metaSnap.data : null;
   } catch (err) {
     errorMessage = err instanceof Error ? err.message : 'Unable to reach Firestore';
   }

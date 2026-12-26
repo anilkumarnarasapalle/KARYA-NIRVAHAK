@@ -1,29 +1,34 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
   AlertTriangle,
+  ArrowUpDown,
   BarChart3,
-  Check,
   Cloud,
+  ExternalLink,
   Image as ImageIcon,
   Layers,
   MessageSquareHeart,
   Package,
+  Power,
   RefreshCw,
+  Search,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Store,
+  Tag,
   Users,
-  X,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
-import { Category, Order, PlatformFeedback, Product, Shop } from '@/types';
+import { Category, Order, ORDER_STATUS_PIPELINE, PlatformFeedback, Product, Shop } from '@/types';
 import { formatINR } from '@/utils/format';
 
 type AdminTab = 'overview' | 'shops' | 'users' | 'disputes' | 'feedbacks' | 'catalog' | 'orders' | 'audit';
+type SortOption = 'newest' | 'oldest' | 'name_asc' | 'rating_desc' | 'amount_desc' | 'amount_asc';
 
 export default function AdminDashboardPage() {
   const { user, toast } = useApp();
@@ -32,6 +37,12 @@ export default function AdminDashboardPage() {
   );
   const [tab, setTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(true);
+
+  // Global Admin Search & Sort
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'vendor' | 'admin'>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
 
   const [kpis, setKpis] = useState<Record<string, number>>({});
   const [users, setUsers] = useState<Array<Record<string, unknown>>>([]);
@@ -43,6 +54,7 @@ export default function AdminDashboardPage() {
   const [feedbacks, setFeedbacks] = useState<PlatformFeedback[]>([]);
   const [feedbackReplies, setFeedbackReplies] = useState<Record<string, string>>({});
   const [banners, setBanners] = useState<Array<Record<string, unknown>>>([]);
+  const [coupons, setCoupons] = useState<Array<Record<string, unknown>>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
   const [charts, setCharts] = useState<{
     popularCategories: Array<{ name: string; icon: string; total_bookings: number }>;
@@ -55,6 +67,10 @@ export default function AdminDashboardPage() {
   const [newCatIcon, setNewCatIcon] = useState('🎪');
   const [banTitle, setBanTitle] = useState('');
   const [banSub, setBanSub] = useState('');
+  const [cpnCode, setCpnCode] = useState('');
+  const [cpnTitle, setCpnTitle] = useState('');
+  const [cpnPercent, setCpnPercent] = useState('15');
+  const [cpnMax, setCpnMax] = useState('2000');
   const [resolveNote, setResolveNote] = useState<Record<string, string>>({});
   const [resolveRefund, setResolveRefund] = useState<Record<string, string>>({});
   const [fbStatus, setFbStatus] = useState<{
@@ -63,18 +79,45 @@ export default function AdminDashboardPage() {
     bootstrapped: boolean;
     pendingOutboxCount: number;
     lastSyncAt: string | null;
-    sqliteCounts?: Record<string, number>;
   } | null>(null);
   const [syncingFb, setSyncingFb] = useState(false);
 
   const loadFirebaseStatus = useCallback(async () => {
     try {
-      const r = await fetch('/api/firebase');
+      const r = await fetch('/api/firebase', { cache: 'no-store' });
       if (r.ok) setFbStatus(await r.json());
     } catch {
       // ignore
     }
   }, []);
+
+  const loadAdmin = useCallback(async (silent = false) => {
+    if (!isStrictAdmin) {
+      setLoading(false);
+      return;
+    }
+    if (!silent) setLoading(true);
+    try {
+      const res = await fetch('/api/admin/dashboard', { cache: 'no-store' });
+      if (res.ok) {
+        const d = await res.json();
+        setKpis(d.kpis || {});
+        setUsers(d.users || []);
+        setShops(d.shops || []);
+        setCategories(d.categories || []);
+        setProducts(d.products || []);
+        setOrders(d.orders || []);
+        setComplaints(d.complaints || []);
+        setFeedbacks(d.feedbacks || []);
+        setBanners(d.banners || []);
+        setCoupons(d.coupons || []);
+        setAuditLogs(d.auditLogs || []);
+        setCharts(d.charts || { popularCategories: [], locationDemand: [], growthSeries: [] });
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [isStrictAdmin]);
 
   const triggerFirebaseAction = async (action: 'push_all' | 'pull_all' | 'flush') => {
     setSyncingFb(true);
@@ -88,7 +131,7 @@ export default function AdminDashboardPage() {
       if (res.ok) {
         if (d.status) setFbStatus(d.status);
         toast(d.message || 'Synced with Cloud Firestore', 'success');
-        if (action === 'pull_all') loadAdmin();
+        if (action === 'pull_all') void loadAdmin();
       } else {
         toast(d.error || 'Firebase sync failed', 'error');
       }
@@ -97,36 +140,14 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const loadAdmin = useCallback(async () => {
-    if (!isStrictAdmin) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch('/api/admin/dashboard');
-      if (res.ok) {
-        const d = await res.json();
-        setKpis(d.kpis || {});
-        setUsers(d.users || []);
-        setShops(d.shops || []);
-        setCategories(d.categories || []);
-        setProducts(d.products || []);
-        setOrders(d.orders || []);
-        setComplaints(d.complaints || []);
-        setFeedbacks(d.feedbacks || []);
-        setBanners(d.banners || []);
-        setAuditLogs(d.auditLogs || []);
-        setCharts(d.charts || { popularCategories: [], locationDemand: [], growthSeries: [] });
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [isStrictAdmin]);
-
   useEffect(() => {
-    loadAdmin();
-    loadFirebaseStatus();
+    void loadAdmin();
+    void loadFirebaseStatus();
+    const onLiveRefresh = () => {
+      void loadAdmin(true);
+    };
+    window.addEventListener('kn-live-refresh', onLiveRefresh);
+    return () => window.removeEventListener('kn-live-refresh', onLiveRefresh);
   }, [loadAdmin, loadFirebaseStatus]);
 
   const adminPatch = async (payload: Record<string, unknown>, successMsg: string) => {
@@ -137,12 +158,137 @@ export default function AdminDashboardPage() {
     });
     if (res.ok) {
       toast(successMsg, 'success');
-      loadAdmin();
+      void loadAdmin(true);
     } else {
       const d = await res.json();
       toast(d.error || 'Action failed', 'error');
     }
   };
+
+  const q = searchQuery.trim().toLowerCase();
+
+  const filteredShops = useMemo(() => {
+    const list = shops.filter((s) => {
+      if (statusFilter === 'available' && s.temporaryClosed) return false;
+      if (statusFilter === 'paused' && !s.temporaryClosed) return false;
+      if (statusFilter === 'suspended' && s.status !== 'suspended') return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.city.toLowerCase().includes(q) ||
+        s.area.toLowerCase().includes(q) ||
+        s.phone.toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name_asc') return a.name.localeCompare(b.name);
+      if (sortBy === 'rating_desc') return b.rating - a.rating;
+      if (sortBy === 'amount_desc') return (b.availableItemsCount || 0) - (a.availableItemsCount || 0);
+      if (sortBy === 'oldest') return a.createdAt.localeCompare(b.createdAt);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [shops, q, sortBy, statusFilter]);
+
+  const filteredUsers = useMemo(() => {
+    const list = users.filter((u) => {
+      if (roleFilter !== 'all' && String(u.role) !== roleFilter) return false;
+      if (!q) return true;
+      return (
+        String(u.name).toLowerCase().includes(q) ||
+        String(u.email).toLowerCase().includes(q) ||
+        String(u.phone).toLowerCase().includes(q) ||
+        String(u.city).toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name_asc') return String(a.name).localeCompare(String(b.name));
+      if (sortBy === 'oldest') return String(a.created_at).localeCompare(String(b.created_at));
+      return String(b.created_at).localeCompare(String(a.created_at));
+    });
+  }, [users, q, sortBy, roleFilter]);
+
+  const filteredOrders = useMemo(() => {
+    const list = orders.filter((o) => {
+      if (statusFilter !== 'all' && o.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        o.orderNumber.toLowerCase().includes(q) ||
+        o.customerName.toLowerCase().includes(q) ||
+        (o.shopName || '').toLowerCase().includes(q) ||
+        o.status.toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'amount_desc') return b.totalAmount - a.totalAmount;
+      if (sortBy === 'amount_asc') return a.totalAmount - b.totalAmount;
+      if (sortBy === 'name_asc') return a.customerName.localeCompare(b.customerName);
+      if (sortBy === 'oldest') return a.createdAt.localeCompare(b.createdAt);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [orders, q, sortBy, statusFilter]);
+
+  const filteredProducts = useMemo(() => {
+    const list = products.filter((p) => {
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.shopName || '').toLowerCase().includes(q) ||
+        (p.categoryName || '').toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name_asc') return a.name.localeCompare(b.name);
+      if (sortBy === 'rating_desc') return b.rating - a.rating;
+      if (sortBy === 'amount_desc') return b.rentalPrice - a.rentalPrice;
+      if (sortBy === 'amount_asc') return a.rentalPrice - b.rentalPrice;
+      return b.bookingCount - a.bookingCount;
+    });
+  }, [products, q, sortBy]);
+
+  const filteredComplaints = useMemo(() => {
+    const list = complaints.filter((c) => {
+      if (statusFilter === 'open' && c.status !== 'open') return false;
+      if (statusFilter === 'resolved' && c.status === 'open') return false;
+      if (!q) return true;
+      return (
+        String(c.subject).toLowerCase().includes(q) ||
+        String(c.description).toLowerCase().includes(q) ||
+        String(c.user_name).toLowerCase().includes(q) ||
+        String(c.order_number || '').toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'oldest') return String(a.created_at).localeCompare(String(b.created_at));
+      return String(b.created_at).localeCompare(String(a.created_at));
+    });
+  }, [complaints, q, sortBy, statusFilter]);
+
+  const filteredFeedbacks = useMemo(() => {
+    const list = feedbacks.filter((fb) => {
+      if (!q) return true;
+      return (
+        fb.userName.toLowerCase().includes(q) ||
+        fb.message.toLowerCase().includes(q) ||
+        (fb.subject || '').toLowerCase().includes(q) ||
+        fb.category.toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'rating_desc') return b.rating - a.rating;
+      if (sortBy === 'oldest') return a.createdAt.localeCompare(b.createdAt);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [feedbacks, q, sortBy]);
+
+  const filteredAuditLogs = useMemo(() => {
+    if (!q) return auditLogs;
+    return auditLogs.filter(
+      (l) =>
+        String(l.action).toLowerCase().includes(q) ||
+        String(l.entity_type).toLowerCase().includes(q) ||
+        String(l.details).toLowerCase().includes(q)
+    );
+  }, [auditLogs, q]);
 
   if (!isStrictAdmin) {
     return (
@@ -168,33 +314,31 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      <div className="bg-gradient-to-r from-slate-900 to-emerald-950 text-white rounded-3xl p-6 shadow-lg flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-slate-900 via-emerald-950 to-indigo-950 text-white rounded-3xl p-6 shadow-xl flex flex-wrap items-center justify-between gap-4 border border-emerald-800/40">
         <div>
           <span className="text-[11px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 px-3 py-1 rounded-full">
             Karya Nirvahak Operations &amp; Risk Center
           </span>
           <h1 className="text-2xl font-extrabold mt-2">Platform Admin Dashboard</h1>
           <p className="text-xs text-slate-300">
-            Monitor marketplace health, approve shops, block fake accounts, settle disputes &amp; manage promotions.
+            Search &amp; sort marketplace data, toggle shop availability, moderate accounts, manage coupons &amp; resolve disputes.
           </p>
         </div>
-        <div className="flex gap-3 text-xs">
-          {kpis.pendingShops > 0 && (
-            <button
-              type="button"
-              onClick={() => setTab('shops')}
-              className="px-3.5 py-2 rounded-xl bg-amber-400 text-slate-950 font-bold cursor-pointer"
-            >
-              {kpis.pendingShops} Shop Approval Pending
-            </button>
-          )}
+        <div className="flex flex-wrap gap-2.5 text-xs">
+          <button
+            type="button"
+            onClick={() => void loadAdmin(true)}
+            className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh Stats
+          </button>
           {kpis.openDisputes > 0 && (
             <button
               type="button"
               onClick={() => setTab('disputes')}
-              className="px-3.5 py-2 rounded-xl bg-rose-500 text-white font-bold cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold cursor-pointer"
             >
-              {kpis.openDisputes} Open Dispute
+              {kpis.openDisputes} Open Dispute(s)
             </button>
           )}
         </div>
@@ -208,22 +352,111 @@ export default function AdminDashboardPage() {
           { id: 'users', label: `Users (${users.length})`, icon: Users },
           { id: 'disputes', label: `Disputes (${complaints.length})`, icon: ShieldAlert },
           { id: 'feedbacks', label: `Feedbacks (${feedbacks.length})`, icon: MessageSquareHeart },
-          { id: 'catalog', label: 'Categories, Featured & Banners', icon: Layers },
+          { id: 'catalog', label: 'Categories, Coupons & Banners', icon: Layers },
           { id: 'orders', label: `Orders (${orders.length})`, icon: Package },
           { id: 'audit', label: 'Audit Logs', icon: Activity },
         ].map((t) => (
           <button
             key={t.id}
             type="button"
-            onClick={() => setTab(t.id as AdminTab)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-              tab === t.id ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'
+            onClick={() => {
+              setTab(t.id as AdminTab);
+              setStatusFilter('all');
+            }}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition ${
+              tab === t.id
+                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow'
+                : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             <t.icon className="w-3.5 h-3.5" /> {t.label}
           </button>
         ))}
       </div>
+
+      {/* Search Bar & Sorting Controls (shown on operational tabs) */}
+      {tab !== 'overview' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={`Search ${tab} by name, order ID, city, phone, email...`}
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <ArrowUpDown className="w-4 h-4 text-emerald-600 shrink-0" />
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold cursor-pointer"
+            >
+              <option value="newest">Sort: Newest First</option>
+              <option value="oldest">Sort: Oldest First</option>
+              <option value="name_asc">Sort: Name (A → Z)</option>
+              <option value="rating_desc">Sort: Highest Rating</option>
+              <option value="amount_desc">Sort: Amount / Items (High → Low)</option>
+              <option value="amount_asc">Sort: Amount (Low → High)</option>
+            </select>
+          </div>
+
+          {tab === 'users' && (
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as typeof roleFilter)}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold cursor-pointer"
+            >
+              <option value="all">All Roles</option>
+              <option value="customer">Customers Only</option>
+              <option value="vendor">Shop Owners Only</option>
+              <option value="admin">Admins Only</option>
+            </select>
+          )}
+
+          {tab === 'shops' && (
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold cursor-pointer"
+            >
+              <option value="all">All Shops</option>
+              <option value="available">Available / Accepting Orders</option>
+              <option value="paused">Orders Paused</option>
+              <option value="suspended">Suspended</option>
+            </select>
+          )}
+
+          {tab === 'orders' && (
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold cursor-pointer"
+            >
+              <option value="all">All Order Statuses</option>
+              {ORDER_STATUS_PIPELINE.map((st) => (
+                <option key={st} value={st}>{st}</option>
+              ))}
+              <option value="Cancelled">Cancelled</option>
+            </select>
+          )}
+
+          {tab === 'disputes' && (
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold cursor-pointer"
+            >
+              <option value="all">All Disputes</option>
+              <option value="open">Open Only</option>
+              <option value="resolved">Resolved</option>
+            </select>
+          )}
+        </div>
+      )}
 
       {/* 1. ANALYTICS & OVERVIEW */}
       {tab === 'overview' && (
@@ -294,7 +527,6 @@ export default function AdminDashboardPage() {
             </div>
           </div>
 
-          {/* Firebase Cloud Firestore Sync Panel */}
           <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
@@ -303,7 +535,7 @@ export default function AdminDashboardPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="font-extrabold text-sm text-slate-900">
-                    Firebase Cloud Firestore ({fbStatus?.projectId || 'karya-nirvahak'})
+                    Cloud Database Sync ({fbStatus?.projectId || 'karya-nirvahak'})
                   </h3>
                   <span
                     className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
@@ -329,7 +561,7 @@ export default function AdminDashboardPage() {
                 className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingFb ? 'animate-spin' : ''}`} />
-                Push All to Firestore
+                Push All to Cloud
               </button>
               <button
                 type="button"
@@ -337,84 +569,152 @@ export default function AdminDashboardPage() {
                 onClick={() => triggerFirebaseAction('pull_all')}
                 className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-60"
               >
-                Pull from Firestore
+                Pull from Cloud
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 2. SHOPS & APPROVALS */}
+      {/* 2. SHOPS MANAGEMENT (Approve/Reject removed -> direct Availability, Featured, Verified, Suspend) */}
       {tab === 'shops' && (
         <div className="space-y-3">
-          {shops.map((s) => (
-            <div key={s.id} className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4 shadow-sm">
-              <div className="flex items-center gap-3">
-                <img src={s.logoUrl} alt={s.name} className="w-12 h-12 rounded-xl object-cover border" />
-                <div className="text-xs">
-                  <div className="font-bold text-sm text-slate-900">{s.name}</div>
-                  <div className="text-slate-500">{s.area}, {s.city} • {s.phone} • {s.availableItemsCount} items</div>
-                  <span className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                    s.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : s.status === 'pending' ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'
-                  }`}>
-                    {s.status}
-                  </span>
+          {filteredShops.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+              No shops match your current search/filter.
+            </div>
+          ) : (
+            filteredShops.map((s) => (
+              <div key={s.id} className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+                <div className="flex items-center gap-3">
+                  <img src={s.logoUrl} alt={s.name} className="w-12 h-12 rounded-xl object-cover border" />
+                  <div className="text-xs">
+                    <div className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
+                      <span>{s.name}</span>
+                      {s.verified && <ShieldCheck className="w-4 h-4 text-blue-600" />}
+                      <span className="text-amber-600 font-bold">★ {s.rating.toFixed(1)}</span>
+                    </div>
+                    <div className="text-slate-500">
+                      {s.area}, {s.city} • {s.phone} • {s.availableItemsCount} items
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 mt-1">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          s.status === 'suspended'
+                            ? 'bg-rose-50 text-rose-700'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {s.status === 'suspended' ? 'Suspended' : 'Active'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          s.temporaryClosed
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-blue-50 text-blue-700'
+                        }`}
+                      >
+                        {s.temporaryClosed ? 'Orders Paused' : 'Accepting Orders'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex flex-wrap gap-2 text-xs">
-                {s.status === 'pending' && (
-                  <>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      adminPatch(
+                        { action: 'toggle_shop_availability', shopId: s.id, temporaryClosed: !s.temporaryClosed },
+                        `${s.name} is now ${!s.temporaryClosed ? 'Paused (Unavailable)' : 'Available for orders'}`
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-lg font-bold border flex items-center gap-1 cursor-pointer ${
+                      s.temporaryClosed
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    <Power className="w-3.5 h-3.5" />
+                    {s.temporaryClosed ? 'Mark Available' : 'Pause Orders'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      adminPatch(
+                        { action: 'update_shop', shopId: s.id, verified: !s.verified },
+                        `${s.name} verified badge ${!s.verified ? 'enabled' : 'removed'}`
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-lg font-bold border cursor-pointer ${
+                      s.verified
+                        ? 'bg-blue-50 border-blue-200 text-blue-700'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {s.verified ? '✓ Verified' : 'Verify Badge'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      adminPatch(
+                        { action: 'update_shop', shopId: s.id, featured: !s.featured },
+                        'Updated featured shop'
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-lg font-bold border cursor-pointer ${
+                      s.featured
+                        ? 'bg-amber-50 border-amber-300 text-amber-800'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {s.featured ? '★ Featured' : 'Feature'}
+                  </button>
+
+                  {s.status !== 'suspended' ? (
                     <button
                       type="button"
-                      onClick={() => adminPatch({ action: 'update_shop', shopId: s.id, status: 'approved', verified: true }, `${s.name} approved!`)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Check className="w-3.5 h-3.5" /> Approve &amp; Verify
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adminPatch({ action: 'update_shop', shopId: s.id, status: 'rejected' }, `${s.name} rejected`)}
-                      className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" /> Reject
-                    </button>
-                  </>
-                )}
-                {s.status === 'approved' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => adminPatch({ action: 'update_shop', shopId: s.id, featured: !s.featured }, 'Updated featured shop')}
-                      className={`px-3 py-1.5 rounded-lg font-bold border cursor-pointer ${s.featured ? 'bg-amber-50 border-amber-300 text-amber-800' : 'border-slate-200 text-slate-600'}`}
-                    >
-                      {s.featured ? '★ Featured' : 'Feature Shop'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adminPatch({ action: 'update_shop', shopId: s.id, status: 'suspended' }, `${s.name} suspended`)}
+                      onClick={() =>
+                        adminPatch(
+                          { action: 'update_shop', shopId: s.id, status: 'suspended' },
+                          `${s.name} suspended`
+                        )
+                      }
                       className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold cursor-pointer"
                     >
                       Suspend
                     </button>
-                  </>
-                )}
-                {s.status === 'suspended' && (
-                  <button
-                    type="button"
-                    onClick={() => adminPatch({ action: 'update_shop', shopId: s.id, status: 'approved' }, `${s.name} reactivated`)}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        adminPatch(
+                          { action: 'update_shop', shopId: s.id, status: 'approved' },
+                          `${s.name} reactivated`
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                    >
+                      Reactivate
+                    </button>
+                  )}
+
+                  <Link
+                    href={`/shops/${s.id}`}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold flex items-center gap-1"
                   >
-                    Reactivate
-                  </button>
-                )}
+                    Store <ExternalLink className="w-3 h-3" />
+                  </Link>
+                </div>
               </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       )}
 
-      {/* 3. USERS & FAKE ACCOUNT CONTROL */}
+      {/* 3. USERS & ACCOUNT MODERATION */}
       {tab === 'users' && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -429,16 +729,22 @@ export default function AdminDashboardPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {users.map((u) => (
+              {filteredUsers.map((u) => (
                 <tr key={String(u.id)}>
                   <td className="p-4 font-bold">{String(u.name)}</td>
                   <td className="p-4">{String(u.email)} • {String(u.phone)}</td>
                   <td className="p-4 capitalize font-semibold">{String(u.role)}</td>
                   <td className="p-4">{String(u.city)}</td>
                   <td className="p-4">
-                    <span className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                      u.status === 'active' ? 'bg-emerald-50 text-emerald-700' : u.status === 'flagged' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700'
-                    }`}>
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                        u.status === 'active'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : u.status === 'flagged'
+                          ? 'bg-amber-50 text-amber-800'
+                          : 'bg-rose-50 text-rose-700'
+                      }`}
+                    >
                       {String(u.status)}
                     </span>
                   </td>
@@ -446,7 +752,9 @@ export default function AdminDashboardPage() {
                     {u.status !== 'suspended' && u.role !== 'admin' && (
                       <button
                         type="button"
-                        onClick={() => adminPatch({ action: 'update_user', userId: u.id, status: 'suspended' }, 'User blocked/suspended')}
+                        onClick={() =>
+                          adminPatch({ action: 'update_user', userId: u.id, status: 'suspended' }, 'User blocked/suspended')
+                        }
                         className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 font-bold cursor-pointer"
                       >
                         Block / Suspend
@@ -455,7 +763,9 @@ export default function AdminDashboardPage() {
                     {u.status !== 'active' && (
                       <button
                         type="button"
-                        onClick={() => adminPatch({ action: 'update_user', userId: u.id, status: 'active' }, 'User reactivated')}
+                        onClick={() =>
+                          adminPatch({ action: 'update_user', userId: u.id, status: 'active' }, 'User reactivated')
+                        }
                         className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 font-bold cursor-pointer"
                       >
                         Activate
@@ -472,75 +782,83 @@ export default function AdminDashboardPage() {
       {/* 4. COMPLAINTS & RETURN DISPUTES */}
       {tab === 'disputes' && (
         <div className="space-y-4">
-          {complaints.map((c) => (
-            <div key={String(c.id)} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-600" />
-                  <span className="font-bold text-sm text-slate-900">{String(c.subject)}</span>
-                </div>
-                <span className={`px-2.5 py-0.5 rounded-full font-bold uppercase ${
-                  c.status === 'open' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'
-                }`}>
-                  {String(c.status)}
-                </span>
-              </div>
-              <div className="text-slate-500">
-                Customer: <strong>{String(c.user_name)}</strong> • Shop: <strong>{String(c.shop_name || 'N/A')}</strong> • Order: <strong>{String(c.order_number || 'N/A')}</strong>
-              </div>
-              <p className="text-sm text-slate-700">{String(c.description)}</p>
-              {Array.isArray(c.evidenceImages) && c.evidenceImages.length > 0 && (
-                <div className="flex gap-2">
-                  {(c.evidenceImages as string[]).map((img, i) => (
-                    <img key={i} src={img} alt="Evidence" className="w-16 h-16 rounded-lg object-cover border" />
-                  ))}
-                </div>
-              )}
-              {c.status === 'open' ? (
-                <div className="flex flex-wrap gap-2 pt-2 border-t">
-                  <input
-                    placeholder="Resolution note..."
-                    value={resolveNote[String(c.id)] || ''}
-                    onChange={(e) => setResolveNote((p) => ({ ...p, [String(c.id)]: e.target.value }))}
-                    className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl border"
-                  />
-                  <input
-                    type="number"
-                    placeholder="Deposit refund ₹"
-                    value={resolveRefund[String(c.id)] || '0'}
-                    onChange={(e) => setResolveRefund((p) => ({ ...p, [String(c.id)]: e.target.value }))}
-                    className="w-32 px-3 py-1.5 rounded-xl border"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      adminPatch(
-                        {
-                          action: 'resolve_complaint',
-                          complaintId: c.id,
-                          status: 'resolved',
-                          resolutionNote: resolveNote[String(c.id)] || 'Resolved in customer favor.',
-                          refundAdjustment: Number(resolveRefund[String(c.id)] || 0),
-                        },
-                        'Dispute resolved!'
-                      )
-                    }
-                    className="px-4 py-1.5 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
-                  >
-                    Resolve &amp; Settle
-                  </button>
-                </div>
-              ) : (
-                <div className="p-2.5 bg-emerald-50 rounded-xl text-emerald-800">
-                  <strong>Resolution:</strong> {String(c.resolution_note)}
-                </div>
-              )}
+          {filteredComplaints.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+              No complaints or disputes found.
             </div>
-          ))}
+          ) : (
+            filteredComplaints.map((c) => (
+              <div key={String(c.id)} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600" />
+                    <span className="font-bold text-sm text-slate-900">{String(c.subject)}</span>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full font-bold uppercase ${
+                      c.status === 'open' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    {String(c.status)}
+                  </span>
+                </div>
+                <div className="text-slate-500">
+                  Customer: <strong>{String(c.user_name)}</strong> • Shop: <strong>{String(c.shop_name || 'Platform')}</strong> • Order: <strong>{String(c.order_number || 'N/A')}</strong>
+                </div>
+                <p className="text-sm text-slate-700">{String(c.description)}</p>
+                {Array.isArray(c.evidenceImages) && c.evidenceImages.length > 0 && (
+                  <div className="flex gap-2">
+                    {(c.evidenceImages as string[]).map((img, i) => (
+                      <img key={i} src={img} alt="Evidence" className="w-16 h-16 rounded-lg object-cover border" />
+                    ))}
+                  </div>
+                )}
+                {c.status === 'open' ? (
+                  <div className="flex flex-wrap gap-2 pt-2 border-t">
+                    <input
+                      placeholder="Resolution note..."
+                      value={resolveNote[String(c.id)] || ''}
+                      onChange={(e) => setResolveNote((p) => ({ ...p, [String(c.id)]: e.target.value }))}
+                      className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl border"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Deposit refund ₹"
+                      value={resolveRefund[String(c.id)] || '0'}
+                      onChange={(e) => setResolveRefund((p) => ({ ...p, [String(c.id)]: e.target.value }))}
+                      className="w-32 px-3 py-1.5 rounded-xl border"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        adminPatch(
+                          {
+                            action: 'resolve_complaint',
+                            complaintId: c.id,
+                            status: 'resolved',
+                            resolutionNote: resolveNote[String(c.id)] || 'Resolved in customer favor.',
+                            refundAdjustment: Number(resolveRefund[String(c.id)] || 0),
+                          },
+                          'Dispute resolved!'
+                        )
+                      }
+                      className="px-4 py-1.5 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
+                    >
+                      Resolve &amp; Settle
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-2.5 bg-emerald-50 rounded-xl text-emerald-800">
+                    <strong>Resolution:</strong> {String(c.resolution_note)}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
         </div>
       )}
 
-      {/* 5. CATEGORIES, FEATURED ITEMS & BANNERS */}
+      {/* 5. CATEGORIES, PRODUCTS, COUPONS & BANNERS */}
       {tab === 'catalog' && (
         <div className="grid lg:grid-cols-2 gap-6">
           <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4">
@@ -567,67 +885,147 @@ export default function AdminDashboardPage() {
               ))}
             </div>
 
-            <h3 className="font-bold text-base pt-4 border-t">Featured Products Control</h3>
-            <div className="max-h-64 overflow-y-auto divide-y text-xs">
-              {products.slice(0, 15).map((p) => (
-                <div key={p.id} className="py-2 flex items-center justify-between">
-                  <div>
-                    <div className="font-bold">{p.name}</div>
-                    <div className="text-slate-500">{p.shopName} • {formatINR(p.rentalPrice)}</div>
+            <h3 className="font-bold text-base pt-4 border-t">
+              Products Moderation &amp; Featured ({filteredProducts.length})
+            </h3>
+            <div className="max-h-72 overflow-y-auto divide-y text-xs">
+              {filteredProducts.slice(0, 30).map((p) => (
+                <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold truncate">{p.name}</div>
+                    <div className="text-slate-500 truncate">{p.shopName} • {formatINR(p.rentalPrice)}</div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => adminPatch({ action: 'toggle_featured_product', productId: p.id, featured: !p.featured }, 'Updated featured status')}
-                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${p.featured ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}
-                  >
-                    {p.featured ? '★ Featured' : 'Feature'}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        adminPatch(
+                          { action: 'toggle_product_available', productId: p.id, isAvailable: !p.isAvailable },
+                          `Product marked ${!p.isAvailable ? 'available' : 'unavailable'}`
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                        p.isAvailable ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {p.isAvailable ? 'Active' : 'Hidden'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        adminPatch(
+                          { action: 'toggle_featured_product', productId: p.id, featured: !p.featured },
+                          'Updated featured status'
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                        p.featured ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {p.featured ? '★ Featured' : 'Feature'}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4">
-            <h3 className="font-bold text-base flex items-center gap-1.5">
-              <ImageIcon className="w-4 h-4 text-blue-600" /> Homepage Banners &amp; Promotions
-            </h3>
-            <div className="space-y-2 text-xs">
-              <input value={banTitle} onChange={(e) => setBanTitle(e.target.value)} placeholder="New promo banner title..." className="w-full px-3 py-2 rounded-xl border" />
-              <input value={banSub} onChange={(e) => setBanSub(e.target.value)} placeholder="Subtitle..." className="w-full px-3 py-2 rounded-xl border" />
+          <div className="space-y-6">
+            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4">
+              <h3 className="font-bold text-base flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-blue-600" /> Homepage Banners &amp; Promotions
+              </h3>
+              <div className="space-y-2 text-xs">
+                <input value={banTitle} onChange={(e) => setBanTitle(e.target.value)} placeholder="New promo banner title..." className="w-full px-3 py-2 rounded-xl border" />
+                <input value={banSub} onChange={(e) => setBanSub(e.target.value)} placeholder="Subtitle..." className="w-full px-3 py-2 rounded-xl border" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    adminPatch({ action: 'add_banner', title: banTitle, subtitle: banSub }, 'Banner published!');
+                    setBanTitle('');
+                    setBanSub('');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-blue-600 text-white font-bold cursor-pointer"
+                >
+                  Publish Promo Banner
+                </button>
+              </div>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {banners.map((b) => (
+                  <div key={String(b.id)} className="p-3 rounded-xl border flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-bold">{String(b.title)}</div>
+                      <div className="text-slate-500">{String(b.badge)}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => adminPatch({ action: 'toggle_banner', bannerId: b.id, active: !b.active }, 'Banner toggled')}
+                      className={`px-3 py-1 rounded-full font-bold cursor-pointer ${
+                        b.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {b.active ? 'Active' : 'Hidden'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4">
+              <h3 className="font-bold text-base flex items-center gap-1.5">
+                <Tag className="w-4 h-4 text-violet-600" /> Discount Coupons Manager ({coupons.length})
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <input value={cpnCode} onChange={(e) => setCpnCode(e.target.value.toUpperCase())} placeholder="CODE (UTSAV20)" className="px-3 py-2 rounded-xl border font-mono" />
+                <input value={cpnTitle} onChange={(e) => setCpnTitle(e.target.value)} placeholder="Title / Offer" className="px-3 py-2 rounded-xl border" />
+                <input type="number" value={cpnPercent} onChange={(e) => setCpnPercent(e.target.value)} placeholder="% Off" className="px-3 py-2 rounded-xl border" />
+                <input type="number" value={cpnMax} onChange={(e) => setCpnMax(e.target.value)} placeholder="Max ₹" className="px-3 py-2 rounded-xl border" />
+              </div>
               <button
                 type="button"
                 onClick={() => {
-                  adminPatch({ action: 'add_banner', title: banTitle, subtitle: banSub }, 'Banner published!');
-                  setBanTitle('');
-                  setBanSub('');
+                  adminPatch(
+                    {
+                      action: 'add_coupon',
+                      code: cpnCode,
+                      title: cpnTitle,
+                      discountPercent: Number(cpnPercent),
+                      maxDiscount: Number(cpnMax),
+                    },
+                    'Coupon created!'
+                  );
+                  setCpnCode('');
+                  setCpnTitle('');
                 }}
-                className="px-4 py-2 rounded-xl bg-blue-600 text-white font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-bold cursor-pointer"
               >
-                Publish Promo Banner
+                Create Promo Coupon
               </button>
-            </div>
-            <div className="space-y-2">
-              {banners.map((b) => (
-                <div key={String(b.id)} className="p-3 rounded-xl border flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-bold">{String(b.title)}</div>
-                    <div className="text-slate-500">{String(b.badge)}</div>
+              <div className="space-y-2">
+                {coupons.map((cp) => (
+                  <div key={String(cp.id)} className="p-2.5 rounded-xl border flex items-center justify-between text-xs">
+                    <div>
+                      <span className="font-mono font-black text-violet-700 mr-2">{String(cp.code)}</span>
+                      <span className="text-slate-700">{String(cp.title)} ({Number(cp.discount_percent)}% up to {formatINR(Number(cp.max_discount))})</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => adminPatch({ action: 'toggle_coupon', couponId: cp.id, active: !cp.active }, 'Coupon toggled')}
+                      className={`px-2.5 py-1 rounded-full font-bold cursor-pointer ${
+                        cp.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {cp.active ? 'Active' : 'Paused'}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => adminPatch({ action: 'toggle_banner', bannerId: b.id, active: !b.active }, 'Banner toggled')}
-                    className={`px-3 py-1 rounded-full font-bold cursor-pointer ${b.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}
-                  >
-                    {b.active ? 'Active' : 'Hidden'}
-                  </button>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* 6. ORDERS MONITOR */}
+      {/* 6. ORDERS MONITOR WITH INLINE STATUS CONTROL */}
       {tab === 'orders' && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -638,18 +1036,40 @@ export default function AdminDashboardPage() {
                 <th className="p-4">Shop</th>
                 <th className="p-4">Dates</th>
                 <th className="p-4">Total / Advance</th>
-                <th className="p-4">Status</th>
+                <th className="p-4">Update Status</th>
+                <th className="p-4">Track</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {orders.map((o) => (
+              {filteredOrders.map((o) => (
                 <tr key={o.id}>
                   <td className="p-4 font-bold text-blue-700">{o.orderNumber}</td>
                   <td className="p-4">{o.customerName}</td>
                   <td className="p-4">{o.shopName}</td>
                   <td className="p-4">{o.deliveryDate} → {o.pickupDate}</td>
                   <td className="p-4 font-bold">{formatINR(o.totalAmount)} ({formatINR(o.advancePaid)} adv)</td>
-                  <td className="p-4 font-semibold">{o.status}</td>
+                  <td className="p-4">
+                    <select
+                      value={o.status}
+                      onChange={(e) =>
+                        adminPatch(
+                          { action: 'admin_update_order_status', orderId: o.id, status: e.target.value },
+                          `${o.orderNumber} updated to ${e.target.value}`
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-semibold cursor-pointer"
+                    >
+                      {ORDER_STATUS_PIPELINE.map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                      <option value="Cancelled">Cancelled</option>
+                    </select>
+                  </td>
+                  <td className="p-4">
+                    <Link href={`/orders/${o.id}`} className="text-blue-600 font-bold hover:underline">
+                      View →
+                    </Link>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -660,12 +1080,12 @@ export default function AdminDashboardPage() {
       {/* 6B. USER FEEDBACKS */}
       {tab === 'feedbacks' && (
         <div className="space-y-4">
-          {feedbacks.length === 0 ? (
+          {filteredFeedbacks.length === 0 ? (
             <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-              No user feedbacks submitted yet.
+              No user feedbacks match your filter.
             </div>
           ) : (
-            feedbacks.map((fb) => (
+            filteredFeedbacks.map((fb) => (
               <div key={fb.id} className="bg-white rounded-3xl border border-slate-200 p-5 space-y-3 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -715,7 +1135,7 @@ export default function AdminDashboardPage() {
                       });
                       if (res.ok) {
                         toast('Feedback response saved!', 'success');
-                        loadAdmin();
+                        void loadAdmin(true);
                       } else {
                         toast('Failed to save feedback response', 'error');
                       }
@@ -734,8 +1154,8 @@ export default function AdminDashboardPage() {
       {/* 7. AUDIT LOGS */}
       {tab === 'audit' && (
         <div className="bg-white rounded-3xl border border-slate-200 p-5 space-y-2 text-xs">
-          <h3 className="font-bold text-base mb-2">System Security &amp; Activity Audit Logs</h3>
-          {auditLogs.map((l) => (
+          <h3 className="font-bold text-base mb-2">System Security &amp; Activity Audit Logs ({filteredAuditLogs.length})</h3>
+          {filteredAuditLogs.map((l) => (
             <div key={String(l.id)} className="p-2.5 rounded-xl bg-slate-50 flex flex-wrap justify-between gap-2">
               <div>
                 <span className="font-bold text-slate-900">{String(l.action)}</span> •{' '}
