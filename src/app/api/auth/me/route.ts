@@ -6,6 +6,7 @@ import {
   getCurrentUser,
   mapUserRow,
   SESSION_COOKIE_NAME,
+  signSessionToken,
 } from '@/services/auth';
 
 export async function GET() {
@@ -46,9 +47,23 @@ export async function PATCH(req: NextRequest) {
     user.id
   );
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as Record<string, unknown>;
+  const mappedUser = mapUserRow(updated);
   await syncRowToFirestoreNow('users', user.id, updated);
   void flushFirestoreOutbox();
-  return NextResponse.json({ user: mapUserRow(updated) });
+  const nextToken = await signSessionToken({
+    userId: mappedUser.id,
+    role: mappedUser.role,
+    userSnapshot: mappedUser,
+  });
+  const res = NextResponse.json({ user: mappedUser });
+  res.cookies.set(SESSION_COOKIE_NAME, nextToken, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: 60 * 60 * 24 * 7,
+  });
+  return res;
 }
 
 export async function POST(req: NextRequest) {

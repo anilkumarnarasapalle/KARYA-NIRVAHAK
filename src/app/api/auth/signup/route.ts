@@ -8,6 +8,8 @@ import {
 import { ensureSeeded } from '@/database/seed';
 import { syncFirebaseAuthRest } from '@/lib/firestoreRest';
 import {
+  ACCOUNT_VAULT_COOKIE,
+  appendAccountVaultCookie,
   checkRateLimit,
   hashPassword,
   logAudit,
@@ -162,7 +164,8 @@ export async function POST(req: NextRequest) {
     void flushFirestoreOutbox();
 
     const user = mapUserRow(row);
-    const token = await signSessionToken({ userId: user.id, role: user.role });
+    const token = await signSessionToken({ userId: user.id, role: user.role, userSnapshot: user });
+    const vaultToken = await appendAccountVaultCookie({ user, passwordHash });
 
     const res = NextResponse.json({ user }, { status: 201 });
     res.cookies.set(SESSION_COOKIE_NAME, token, {
@@ -171,6 +174,13 @@ export async function POST(req: NextRequest) {
       secure: process.env.NODE_ENV === 'production',
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
+    });
+    res.cookies.set(ACCOUNT_VAULT_COOKIE, vaultToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 30,
     });
     return res;
   } catch (err) {

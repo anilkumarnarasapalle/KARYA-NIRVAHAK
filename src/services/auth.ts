@@ -10,6 +10,7 @@ export const SECRET_STRING =
   process.env.EVENTKART_JWT_SECRET || 'eventkart-dev-secret-key-change-in-production-2026';
 export const JWT_SECRET = new TextEncoder().encode(SECRET_STRING);
 export const SESSION_COOKIE_NAME = 'ek_session';
+export const ACCOUNT_VAULT_COOKIE = 'kn_acct_vault';
 export const ADMIN_EMAIL = 'anilkumarnarasapalle@gmail.com';
 
 export function isAdminUser(user: User | null | undefined): boolean {
@@ -41,23 +42,129 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
-export async function signSessionToken(payload: { userId: string; role: UserRole }): Promise<string> {
-  return new SignJWT(payload)
+export async function signSessionToken(payload: {
+  userId: string;
+  role: UserRole;
+  userSnapshot?: User;
+}): Promise<string> {
+  return new SignJWT(payload as Record<string, unknown>)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('7d')
     .sign(JWT_SECRET);
 }
 
-export async function verifySessionToken(token: string): Promise<{ userId: string; role: UserRole } | null> {
+export async function verifySessionToken(
+  token: string
+): Promise<{ userId: string; role: UserRole; userSnapshot?: User } | null> {
   try {
     const { payload } = await jwtVerify(token, JWT_SECRET);
     if (typeof payload.userId === 'string' && typeof payload.role === 'string') {
-      return { userId: payload.userId, role: payload.role as UserRole };
+      return {
+        userId: payload.userId,
+        role: payload.role as UserRole,
+        userSnapshot: (payload.userSnapshot as User | undefined) || undefined,
+      };
     }
     return null;
   } catch {
     return null;
+  }
+}
+
+export interface VaultAccountEntry {
+  user: User;
+  passwordHash: string;
+}
+
+export async function appendAccountVaultCookie(
+  entry: VaultAccountEntry
+): Promise<string> {
+  let existing: VaultAccountEntry[] = [];
+  try {
+    const cookieStore = await cookies();
+    const raw = cookieStore.get(ACCOUNT_VAULT_COOKIE)?.value;
+    if (raw) {
+      const { payload } = await jwtVerify(raw, JWT_SECRET);
+      if (Array.isArray(payload.accounts)) {
+        existing = payload.accounts as VaultAccountEntry[];
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const filtered = existing.filter(
+    (a) => a.user?.id !== entry.user.id && a.user?.phone !== entry.user.phone
+  );
+  const next = [entry, ...filtered].slice(0, 4);
+  return new SignJWT({ accounts: next })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('30d')
+    .sign(JWT_SECRET);
+}
+
+export async function findAccountInVault(
+  identifier: string,
+  normalizedPhone?: string
+): Promise<VaultAccountEntry | null> {
+  try {
+    const cookieStore = await cookies();
+    const raw = cookieStore.get(ACCOUNT_VAULT_COOKIE)?.value;
+    if (!raw) return null;
+    const { payload } = await jwtVerify(raw, JWT_SECRET);
+    if (!Array.isArray(payload.accounts)) return null;
+    const clean = identifier.trim().toLowerCase();
+    for (const acc of payload.accounts as VaultAccountEntry[]) {
+      if (!acc?.user) continue;
+      if (
+        acc.user.email.toLowerCase() === clean ||
+        acc.user.phone === clean ||
+        (normalizedPhone && acc.user.phone === normalizedPhone)
+      ) {
+        return acc;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function hydrateUserIntoSqlite(user: User, passwordHash = ''): void {
+  try {
+    const db = getDb();
+    db.prepare(
+      `INSERT OR IGNORE INTO users (
+        id, name, email, phone, password_hash, role, address, city, area, pincode, lat, lng,
+        status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      user.id,
+      user.name,
+      user.email,
+      user.phone,
+      passwordHash || '$2b$10$serverless.session.hydrated.user.placeholder.hash00000',
+      user.role,
+      user.address || '',
+      user.city || 'Tirupati',
+      user.area || '',
+      user.pincode || '517501',
+      user.lat || 13.6288,
+      user.lng || 79.4192,
+      user.status || 'active',
+      user.language || 'en',
+      user.theme || 'light',
+      user.emailNotifications === false ? 0 : 1,
+      user.smsNotifications === false ? 0 : 1,
+      user.phoneVerified ? 1 : 0,
+      user.emailVerified ? 1 : 0,
+      user.firebaseUid || null,
+      user.avatarUrl || null,
+      user.createdAt || new Date().toISOString()
+    );
+  } catch {
+    // Non-fatal
   }
 }
 
@@ -114,6 +221,13 @@ export async function getCurrentUser(): Promise<User | null> {
           )
           .get(decoded.userId) as Record<string, unknown> | undefined;
       }
+    }
+
+    if (!row && decoded.userSnapshot && decoded.userSnapshot.id === decoded.userId) {
+      const vaultAcc = await findAccountInVault(decoded.userSnapshot.email, decoded.userSnapshot.phone);
+      hydrateUserIntoSqlite(decoded.userSnapshot, vaultAcc?.passwordHash || '');
+      if (decoded.userSnapshot.status === 'suspended') return null;
+      return decoded.userSnapshot;
     }
 
     if (!row) return null;

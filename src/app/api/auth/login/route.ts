@@ -8,7 +8,11 @@ import {
 import { ensureSeeded } from '@/database/seed';
 import { syncFirebaseAuthRest } from '@/lib/firestoreRest';
 import {
+  ACCOUNT_VAULT_COOKIE,
+  appendAccountVaultCookie,
   checkRateLimit,
+  findAccountInVault,
+  hydrateUserIntoSqlite,
   logAudit,
   mapUserRow,
   SESSION_COOKIE_NAME,
@@ -49,6 +53,16 @@ export async function POST(req: NextRequest) {
     }
 
     if (!row) {
+      const vaultAcc = await findAccountInVault(identifier, normalizedPhone);
+      if (vaultAcc) {
+        hydrateUserIntoSqlite(vaultAcc.user, vaultAcc.passwordHash);
+        row = db
+          .prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR phone = ? LIMIT 1')
+          .get(identifier, identifier, normalizedPhone || identifier) as Record<string, unknown> | undefined;
+      }
+    }
+
+    if (!row) {
       return NextResponse.json({ error: 'Account not found or invalid credentials.' }, { status: 401 });
     }
 
@@ -75,7 +89,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const token = await signSessionToken({ userId: user.id, role: user.role });
+    const token = await signSessionToken({ userId: user.id, role: user.role, userSnapshot: user });
+    const vaultToken = await appendAccountVaultCookie({
+      user,
+      passwordHash: String(row.password_hash),
+    });
     logAudit(user.id, user.role, 'USER_LOGIN', 'user', user.id, 'Signed in via password');
     void flushFirestoreOutbox();
 
@@ -86,6 +104,13 @@ export async function POST(req: NextRequest) {
       secure: process.env.NODE_ENV === 'production',
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
+    });
+    res.cookies.set(ACCOUNT_VAULT_COOKIE, vaultToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 30,
     });
     return res;
   } catch (err) {

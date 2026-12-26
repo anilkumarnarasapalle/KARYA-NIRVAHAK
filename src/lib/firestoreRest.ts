@@ -91,6 +91,18 @@ export function fromFirestoreFields(fields?: Record<string, Record<string, unkno
   return out;
 }
 
+let firestoreCooldownUntil = 0;
+
+function isCoolingDown(): boolean {
+  return Date.now() < firestoreCooldownUntil;
+}
+
+function markRateLimitedIf429(status: number) {
+  if (status === 429) {
+    firestoreCooldownUntil = Date.now() + 5 * 60_000;
+  }
+}
+
 async function fetchWithTimeout(
   url: string,
   init: RequestInit = {},
@@ -115,9 +127,13 @@ export async function getDocRest(
   docId: string,
   timeoutMs = 3500
 ): Promise<{ exists: boolean; data: Record<string, unknown> | null }> {
+  if (isCoolingDown()) {
+    throw new Error('Firestore cooldown active (429)');
+  }
   const url = `${docsBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}${keyParam()}`;
   const res = await fetchWithTimeout(url, { method: 'GET' }, timeoutMs);
   if (res.status === 404) return { exists: false, data: null };
+  markRateLimitedIf429(res.status);
   if (!res.ok) {
     throw new Error(`Firestore GET ${collectionName}/${docId} failed (${res.status})`);
   }
@@ -131,6 +147,7 @@ export async function setDocRest(
   data: Record<string, unknown>,
   timeoutMs = 3500
 ): Promise<boolean> {
+  if (isCoolingDown()) return false;
   const url = `${docsBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}${keyParam()}`;
   const res = await fetchWithTimeout(
     url,
@@ -141,6 +158,7 @@ export async function setDocRest(
     },
     timeoutMs
   );
+  markRateLimitedIf429(res.status);
   return res.ok;
 }
 
@@ -149,10 +167,12 @@ export async function listCollectionRest(
   pageSize = 300,
   timeoutMs = 4500
 ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+  if (isCoolingDown()) return [];
   const sep = getApiKey() ? '&' : '?';
   const url = `${docsBaseUrl()}/${encodeURIComponent(collectionName)}${keyParam()}${sep}pageSize=${pageSize}`;
   const res = await fetchWithTimeout(url, { method: 'GET' }, timeoutMs);
   if (res.status === 404) return [];
+  markRateLimitedIf429(res.status);
   if (!res.ok) {
     throw new Error(`Firestore LIST ${collectionName} failed (${res.status})`);
   }
@@ -172,6 +192,7 @@ export async function queryEqualsRest(
   limitCount = 5,
   timeoutMs = 3500
 ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+  if (isCoolingDown()) return [];
   const url = `${docsBaseUrl()}:runQuery${keyParam()}`;
   const res = await fetchWithTimeout(
     url,
@@ -194,6 +215,7 @@ export async function queryEqualsRest(
     },
     timeoutMs
   );
+  markRateLimitedIf429(res.status);
   if (!res.ok) return [];
   const rows = (await res.json()) as Array<{
     document?: { name: string; fields?: Record<string, Record<string, unknown>> };
@@ -217,7 +239,7 @@ export async function commitBatchRest(
   ops: BatchWriteOp[],
   timeoutMs = 4500
 ): Promise<boolean> {
-  if (ops.length === 0) return true;
+  if (ops.length === 0 || isCoolingDown()) return true;
   const url = `${docsBaseUrl()}:commit${keyParam()}`;
   const prefix = docNamePrefix();
 
@@ -245,6 +267,7 @@ export async function commitBatchRest(
       },
       timeoutMs
     );
+    markRateLimitedIf429(res.status);
     if (!res.ok) {
       throw new Error(`Firestore commit batch failed (${res.status})`);
     }
