@@ -3,17 +3,13 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeft,
-  BadgeCheck,
   CheckCircle2,
   Eye,
   EyeOff,
-  KeyRound,
   Lock,
   Mail,
   MapPin,
   Phone,
-  RefreshCw,
   Shield,
   Sparkles,
   Store,
@@ -21,15 +17,6 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
 import { PRESET_LOCATIONS } from '@/services/location';
-
-interface OtpChannelState {
-  challengeId: string;
-  target: string;
-  deliveryStatus: string;
-  provider: string;
-  otpInput: string;
-  verifiedToken: string;
-}
 
 export default function AuthPage() {
   const { user, refreshUser, toast } = useApp();
@@ -53,121 +40,11 @@ export default function AuthPage() {
   const [address, setAddress] = useState('');
   const [selectedLoc, setSelectedLoc] = useState(PRESET_LOCATIONS[0]);
 
-  // 2-step 6-digit OTP verification state for signup
-  const [signupStep, setSignupStep] = useState<'details' | 'otp'>('details');
-  const [phoneOtpState, setPhoneOtpState] = useState<OtpChannelState | null>(null);
-  const [emailOtpState, setEmailOtpState] = useState<OtpChannelState | null>(null);
-  const [resendCooldown, setResendCooldown] = useState(0);
-  const [verifyingChannel, setVerifyingChannel] = useState<'phone' | 'email' | null>(null);
-
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const t = setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
-    return () => clearTimeout(t);
-  }, [resendCooldown]);
-
-  const resetOtpFlow = () => {
-    setSignupStep('details');
-    setPhoneOtpState(null);
-    setEmailOtpState(null);
-    setResendCooldown(0);
-  };
-
   const safeReadJson = async (res: Response): Promise<Record<string, unknown>> => {
     try {
       return (await res.json()) as Record<string, unknown>;
     } catch {
       return {};
-    }
-  };
-
-  const requestSignupOtps = async (channel: 'both' | 'phone' | 'email' = 'both') => {
-    try {
-      const res = await fetch('/api/auth/send-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, phone, email: email.trim(), channel }),
-      });
-      const data = await safeReadJson(res);
-      if (!res.ok) {
-        toast(String(data.error || 'Could not send OTP. Please check your details.'), 'error');
-        return false;
-      }
-
-      const phoneData = data.phone as Record<string, unknown> | undefined;
-      const emailData = data.email as Record<string, unknown> | undefined;
-
-      if (phoneData) {
-        setPhoneOtpState({
-          challengeId: String(phoneData.challengeId),
-          target: String(phoneData.target),
-          deliveryStatus: String(phoneData.deliveryStatus),
-          provider: String(phoneData.provider),
-          otpInput: '',
-          verifiedToken: '',
-        });
-      }
-      if (emailData) {
-        setEmailOtpState({
-          challengeId: String(emailData.challengeId),
-          target: String(emailData.target),
-          deliveryStatus: String(emailData.deliveryStatus),
-          provider: String(emailData.provider),
-          otpInput: '',
-          verifiedToken: '',
-        });
-      } else if (channel === 'both' && !email.trim()) {
-        setEmailOtpState(null);
-      }
-
-      setResendCooldown(30);
-      return true;
-    } catch {
-      toast('Network error while sending OTP. Please try again.', 'error');
-      return false;
-    }
-  };
-
-  const verifySingleChannelOtp = async (
-    channel: 'phone' | 'email',
-    state: OtpChannelState
-  ): Promise<string | null> => {
-    if (state.verifiedToken) return state.verifiedToken;
-    const cleanOtp = state.otpInput.replace(/\D/g, '');
-    if (cleanOtp.length !== 6) {
-      toast(`Please enter the 6-digit ${channel === 'phone' ? 'mobile' : 'email'} OTP.`, 'error');
-      return null;
-    }
-    setVerifyingChannel(channel);
-    try {
-      const res = await fetch('/api/auth/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          channel,
-          challengeId: state.challengeId,
-          target: state.target,
-          otp: cleanOtp,
-        }),
-      });
-      const data = await safeReadJson(res);
-      if (!res.ok || !data.verificationToken) {
-        toast(String(data.error || `Invalid ${channel} OTP`), 'error');
-        return null;
-      }
-      const token = String(data.verificationToken);
-      if (channel === 'phone') {
-        setPhoneOtpState((prev) => (prev ? { ...prev, verifiedToken: token } : prev));
-      } else {
-        setEmailOtpState((prev) => (prev ? { ...prev, verifiedToken: token } : prev));
-      }
-      toast(`${channel === 'phone' ? 'Mobile number' : 'Email'} verified!`, 'success');
-      return token;
-    } catch {
-      toast('Could not verify OTP due to connection error. Try again.', 'error');
-      return null;
-    } finally {
-      setVerifyingChannel(null);
     }
   };
 
@@ -200,46 +77,17 @@ export default function AuthPage() {
         return;
       }
 
-      if (signupStep === 'details') {
-        if (!name.trim() || name.trim().length < 2) {
-          toast('Please enter your full name.', 'error');
-          return;
-        }
-        if (phone.replace(/\D/g, '').length < 10) {
-          toast('Please enter a valid 10-digit mobile number.', 'error');
-          return;
-        }
-        if (password.length < 6) {
-          toast('Password must be at least 6 characters.', 'error');
-          return;
-        }
-        const ok = await requestSignupOtps('both');
-        if (ok) {
-          setSignupStep('otp');
-          toast(
-            email.trim()
-              ? '6-digit OTPs sent to your mobile number and email!'
-              : '6-digit verification OTP sent to your mobile number!',
-            'success'
-          );
-        }
+      if (!name.trim() || name.trim().length < 2) {
+        toast('Please enter your full name.', 'error');
         return;
       }
-
-      if (!phoneOtpState) {
-        toast('Mobile OTP session expired. Please request a new OTP.', 'error');
-        setSignupStep('details');
+      if (phone.replace(/\D/g, '').length < 10) {
+        toast('Please enter a valid 10-digit mobile number.', 'error');
         return;
       }
-
-      const phoneToken = await verifySingleChannelOtp('phone', phoneOtpState);
-      if (!phoneToken) return;
-
-      let emailToken = '';
-      if (email.trim() && emailOtpState) {
-        const verifiedEmailToken = await verifySingleChannelOtp('email', emailOtpState);
-        if (!verifiedEmailToken) return;
-        emailToken = verifiedEmailToken;
+      if (password.length < 6) {
+        toast('Password must be at least 6 characters.', 'error');
+        return;
       }
 
       const res = await fetch('/api/auth/signup', {
@@ -249,8 +97,6 @@ export default function AuthPage() {
           name: name.trim(),
           email: email.trim(),
           phone: phone.trim(),
-          phoneVerificationToken: phoneToken,
-          emailVerificationToken: emailToken,
           password,
           role,
           address: address.trim(),
@@ -285,12 +131,12 @@ export default function AuthPage() {
         <div className="mb-5 flex items-center justify-between gap-2">
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-slate-900">
-              {mode === 'login' ? 'Welcome Back to Karya Nirvahak' : 'Create Your Account'}
+              {mode === 'login' ? 'Welcome Back' : 'Create Your Account'}
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
               {mode === 'login'
                 ? 'Sign in with your registered email or mobile number'
-                : 'Quick 2-step registration with 6-digit OTP verification'}
+                : 'Quick registration — start renting or listing immediately'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold border border-blue-200 shrink-0">
@@ -301,10 +147,7 @@ export default function AuthPage() {
         <div className="flex gap-2 bg-slate-100 p-1.5 rounded-2xl mb-6 border border-slate-200/60">
           <button
             type="button"
-            onClick={() => {
-              setMode('login');
-              resetOtpFlow();
-            }}
+            onClick={() => setMode('login')}
             className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
               mode === 'login'
                 ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md'
@@ -368,7 +211,7 @@ export default function AuthPage() {
                 </div>
               </div>
             </>
-          ) : signupStep === 'details' ? (
+          ) : (
             <>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">I want to join as</label>
@@ -414,7 +257,7 @@ export default function AuthPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Mobile Number * <span className="text-[11px] font-medium text-blue-600">(6-digit OTP)</span>
+                    Mobile Number *
                   </label>
                   <div className="relative">
                     <Phone className="w-4 h-4 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -442,9 +285,6 @@ export default function AuthPage() {
                     placeholder="you@example.com (optional)"
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:outline-none"
                   />
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    If provided, a 6-digit OTP will also verify your email.
-                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Password *</label>
@@ -501,152 +341,6 @@ export default function AuthPage() {
                 </select>
               </div>
             </>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
-                <div>
-                  <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                    <KeyRound className="w-4 h-4 text-blue-600" /> Step 2 of 2: Verify 6-Digit OTP
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Account for <span className="font-semibold text-slate-700">{name}</span> ({role === 'vendor' ? 'Business Owner' : 'Customer'})
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={resetOtpFlow}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Edit Details
-                </button>
-              </div>
-
-              {phoneOtpState && (
-                <div className="rounded-2xl border border-slate-200 p-4 space-y-2.5 bg-white">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                      <Phone className="w-4 h-4 text-blue-600" />
-                      Mobile OTP: <span className="font-mono text-slate-900">{phoneOtpState.target}</span>
-                    </div>
-                    {phoneOtpState.verifiedToken ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
-                        <BadgeCheck className="w-3.5 h-3.5" /> Verified
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                        Required
-                      </span>
-                    )}
-                  </div>
-
-                  {!phoneOtpState.verifiedToken && (
-                    <>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          name="kn-phone-otp-code"
-                          autoComplete="off"
-                          inputMode="numeric"
-                          maxLength={6}
-                          required
-                          value={phoneOtpState.otpInput}
-                          onChange={(e) => {
-                            const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                            setPhoneOtpState((prev) => (prev ? { ...prev, otpInput: val } : prev));
-                          }}
-                          placeholder="Enter 6-digit SMS OTP"
-                          className="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono tracking-[0.3em] text-center focus:border-blue-500 focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          disabled={verifyingChannel === 'phone' || phoneOtpState.otpInput.length !== 6}
-                          onClick={() => void verifySingleChannelOtp('phone', phoneOtpState)}
-                          className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          {verifyingChannel === 'phone' ? 'Checking...' : 'Verify'}
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-slate-500">
-                        Enter the 6-digit verification code delivered to your mobile via SMS.
-                      </p>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {emailOtpState ? (
-                <div className="rounded-2xl border border-slate-200 p-4 space-y-2.5 bg-white">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-bold text-slate-800 min-w-0">
-                      <Mail className="w-4 h-4 text-violet-600 shrink-0" />
-                      <span className="truncate">Email OTP: {emailOtpState.target}</span>
-                    </div>
-                    {emailOtpState.verifiedToken ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold shrink-0">
-                        <BadgeCheck className="w-3.5 h-3.5" /> Verified
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-semibold text-violet-700 bg-violet-50 px-2 py-0.5 rounded-full border border-violet-200 shrink-0">
-                        Email Entered
-                      </span>
-                    )}
-                  </div>
-
-                  {!emailOtpState.verifiedToken && (
-                    <>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          name="kn-email-otp-code"
-                          autoComplete="off"
-                          inputMode="numeric"
-                          maxLength={6}
-                          required
-                          value={emailOtpState.otpInput}
-                          onChange={(e) => {
-                            const val = e.target.value.replace(/\D/g, '').slice(0, 6);
-                            setEmailOtpState((prev) => (prev ? { ...prev, otpInput: val } : prev));
-                          }}
-                          placeholder="Enter 6-digit Email OTP"
-                          className="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono tracking-[0.3em] text-center focus:border-blue-500 focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          disabled={verifyingChannel === 'email' || emailOtpState.otpInput.length !== 6}
-                          onClick={() => void verifySingleChannelOtp('email', emailOtpState)}
-                          className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          {verifyingChannel === 'email' ? 'Checking...' : 'Verify'}
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-slate-500">
-                        Check your inbox/spam for the 6-digit verification code sent via email.
-                      </p>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-                  Email skipped (optional) — only mobile OTP verification is needed.
-                </div>
-              )}
-
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>Didn&apos;t receive the 6-digit code?</span>
-                <button
-                  type="button"
-                  disabled={resendCooldown > 0 || loading}
-                  onClick={async () => {
-                    const ok = await requestSignupOtps('both');
-                    if (ok) toast('Fresh 6-digit OTP sent!', 'success');
-                  }}
-                  className="inline-flex items-center gap-1 font-bold text-blue-600 hover:text-blue-700 disabled:text-slate-400 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
-                </button>
-              </div>
-            </div>
           )}
 
           <button
@@ -662,9 +356,7 @@ export default function AuthPage() {
               ? 'Processing...'
               : mode === 'login'
               ? 'Sign In to Karya Nirvahak'
-              : signupStep === 'details'
-              ? 'Send 6-Digit OTP & Continue'
-              : 'Verify 6-Digit OTP & Create Account'}
+              : 'Create Account & Continue'}
           </button>
         </form>
       </div>
@@ -676,8 +368,8 @@ export default function AuthPage() {
         </span>
         <h2 className="text-xl font-extrabold">One Account for Every Event Need</h2>
         <p className="text-xs text-slate-300">
-          Sign in or verify your mobile number via 6-digit OTP (email optional) to book verified rental
-          shops, function halls, catering teams, and photo studios near your PIN code.
+          Sign in or create your account in seconds (email optional) to book verified rental shops,
+          function halls, catering teams, and photo studios near your PIN code.
         </p>
 
         <div className="space-y-3 text-xs text-slate-200">

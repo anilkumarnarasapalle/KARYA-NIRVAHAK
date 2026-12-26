@@ -41,7 +41,7 @@ const DEFAULT_SUGGESTIONS = [
   'Track & rate my orders',
   'Function halls near me',
   'Best photo studios nearby',
-  'How does 6-digit OTP signup work?',
+  'How do I register my rental shop?',
   'Show active coupon codes',
 ];
 
@@ -77,7 +77,7 @@ export function HelpAssistant() {
     {
       id: 'welcome_bot',
       sender: 'bot',
-      text: 'Namaste! I am the Karya Nirvahak AI Help Assistant. Ask me about rental items, function halls, catering, photo studios, your orders & ratings, OTP verification, or UPI/COD payments.',
+      text: 'Namaste! I am the Karya Nirvahak AI Help Assistant. Ask me about rental items, function halls, catering, photo studios, your orders & ratings, or UPI/COD payments.',
       suggestions: DEFAULT_SUGGESTIONS,
     },
   ]);
@@ -440,7 +440,7 @@ export function HelpAssistant() {
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="Ask about chairs, halls, orders, OTP..."
+                  placeholder="Ask about chairs, halls, orders, UPI..."
                   className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-blue-500 focus:outline-none"
                 />
                 <button
@@ -485,7 +485,7 @@ export function HelpAssistant() {
                   <option value="general">General Marketplace Experience</option>
                   <option value="rentals">Rental Items &amp; Pricing</option>
                   <option value="halls_catering_studio">Function Halls / Catering / Photo Studios</option>
-                  <option value="payments_otp">Payments, Advance &amp; OTP Verification</option>
+                  <option value="payments_otp">Payments, Advance &amp; Checkout</option>
                   <option value="bug">Report a Problem / Bug</option>
                   <option value="feature">Suggest a New Feature</option>
                 </select>

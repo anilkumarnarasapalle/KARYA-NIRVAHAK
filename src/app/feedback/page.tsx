@@ -10,7 +10,7 @@ const CATEGORIES = [
   { id: 'general', label: 'General Experience' },
   { id: 'rentals', label: 'Rental Items & Inventory' },
   { id: 'halls_catering_studio', label: 'Function Halls / Catering / Studios' },
-  { id: 'payments_otp', label: 'Payments, Advance & OTP' },
+  { id: 'payments_otp', label: 'Payments, Advance & Checkout' },
   { id: 'bug', label: 'Bug / Issue Report' },
   { id: 'feature', label: 'New Feature Request' },
 ];

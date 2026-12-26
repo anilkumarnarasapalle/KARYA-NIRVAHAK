@@ -640,7 +640,7 @@ export function Navbar() {
                   onClick={() => setShowLeftMenu(false)}
                   className="block w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-violet-600 text-white font-extrabold text-center shadow"
                 >
-                  Sign In / Create Account (OTP)
+                  Sign In / Create Account
                 </Link>
               )}
 

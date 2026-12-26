@@ -23,7 +23,6 @@ import {
   isValidOtpPhone,
   normalizeOtpEmail,
   normalizeOtpPhone,
-  verifyContactToken,
 } from '@/services/otp';
 import { resolveLocationQuery } from '@/services/location';
 import { generateId } from '@/utils/format';
@@ -40,8 +39,6 @@ export async function POST(req: NextRequest) {
     const name = String(body.name || '').trim();
     const email = normalizeOtpEmail(String(body.email || ''));
     const phone = normalizeOtpPhone(String(body.phone || ''));
-    const phoneVerificationToken = String(body.phoneVerificationToken || '');
-    const emailVerificationToken = String(body.emailVerificationToken || '');
     const password = String(body.password || '');
     const role = body.role === 'vendor' ? 'vendor' : 'customer';
     const address = String(body.address || '').trim();
@@ -62,24 +59,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 });
     }
 
-    const phoneVerified = await verifyContactToken(phoneVerificationToken, 'phone', phone);
-    if (!phoneVerified) {
-      return NextResponse.json(
-        { error: 'Please verify your mobile number using the 6-digit OTP first.' },
-        { status: 400 }
-      );
-    }
-
-    let emailVerified = false;
-    if (email) {
-      emailVerified = await verifyContactToken(emailVerificationToken, 'email', email);
-      if (!emailVerified) {
-        return NextResponse.json(
-          { error: 'Please verify your email address using the 6-digit OTP sent to your email.' },
-          { status: 400 }
-        );
-      }
-    }
+    const emailVerified = Boolean(email);
 
     const db = getDb();
     const normalizedEmail = email || `${phone}@phone.karyanirvahak.in`;
@@ -147,8 +127,8 @@ export async function POST(req: NextRequest) {
       title: 'Welcome to Karya Nirvahak!',
       message:
         role === 'vendor'
-          ? 'Your Business Owner account is verified and ready. Complete your shop registration from the Vendor Dashboard to start receiving bookings.'
-          : 'Your Karya Nirvahak account is verified and ready. Discover nearby rental shops, function halls, catering, and photo studios.',
+          ? 'Your Business Owner account is ready. Complete your shop registration from the Vendor Dashboard to start receiving bookings.'
+          : 'Your Karya Nirvahak account is ready. Discover nearby rental shops, function halls, catering, and photo studios.',
       type: 'system',
       link: role === 'vendor' ? '/vendor' : '/explore',
     }).catch(() => {});
@@ -159,7 +139,7 @@ export async function POST(req: NextRequest) {
       'USER_SIGNUP',
       'user',
       userId,
-      `Registered as ${role} (phone verified: ${phone}${email ? `, email verified: ${email}` : ', email optional skipped'})`
+      `Registered as ${role} (phone: ${phone}${email ? `, email: ${email}` : ', email optional skipped'})`
     );
     void flushFirestoreOutbox();
 

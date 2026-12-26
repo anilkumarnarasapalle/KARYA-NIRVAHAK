@@ -645,7 +645,7 @@ export default function SettingsPage() {
                 </strong>
                 {user.emailVerified && !user.email.endsWith('@phone.karyanirvahak.in') && (
                   <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[10px]">
-                    OTP Verified
+                    Active
                   </span>
                 )}
               </span>
@@ -654,7 +654,7 @@ export default function SettingsPage() {
                 <strong>{user.phone}</strong>
                 {user.phoneVerified && (
                   <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[10px]">
-                    OTP Verified
+                    Active
                   </span>
                 )}
               </span>
@@ -920,7 +920,7 @@ export default function SettingsPage() {
             <strong>2. Open APK &amp; Allow Browser Install</strong> — grant “Install unknown apps” permission if prompted by Android.
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <strong>3. Launch Karya Nirvahak</strong> — discover nearby shops, GPS maps, OTP login &amp; live order tracking.
+            <strong>3. Launch Karya Nirvahak</strong> — discover nearby shops, GPS maps, quick login &amp; live order tracking.
           </div>
         </div>
       </section>
