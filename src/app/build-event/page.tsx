@@ -201,6 +201,30 @@ function BuildEventContent() {
         <div className="lg:col-span-8 space-y-3">
           {loading ? (
             <div className="h-64 rounded-2xl bg-slate-200 animate-pulse" />
+          ) : rows.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3 shadow-sm">
+              <Store className="w-10 h-10 text-violet-600 mx-auto" />
+              <div className="font-extrabold text-base text-slate-900">
+                No Shop Inventory Listed Yet
+              </div>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Once local rental shops register and publish products, Build My Event will automatically match real stock for your {guests} guests. You can still estimate costs in the Rental Calculator.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                <a
+                  href="/calculator"
+                  className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
+                >
+                  Open Rental Calculator
+                </a>
+                <a
+                  href="/vendor"
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold"
+                >
+                  Register Shop Inventory
+                </a>
+              </div>
+            </div>
           ) : (
             rows.map((r, idx) => (
               <div

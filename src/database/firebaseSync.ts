@@ -1,4 +1,5 @@
 import { getDb } from './db';
+import { isDemoDocId } from './seed';
 import { firebaseConfig } from '@/lib/firebase';
 import {
   BatchWriteOp,
@@ -378,6 +379,7 @@ export async function hydrateFromFirestore(): Promise<Record<string, number>> {
         const validCols = new Set(colInfos.map((c) => c.name));
 
         for (const d of docs) {
+          if (isDemoDocId(table, d.id)) continue;
           const clean = deserializeDocForSqlite(table, { id: d.id, ...d.data }, validCols);
           const cols = Object.keys(clean);
           if (cols.length === 0) continue;
@@ -450,7 +452,7 @@ export async function ensureFirestoreBootstrapped(
       if (!metaSnap.exists) {
         await pushAllTablesToFirestore();
       } else {
-        for (const coreTable of ['categories', 'shops', 'products'] as const) {
+        for (const coreTable of ['categories'] as const) {
           const docs = await listCollectionRest(coreTable, 1, 2500);
           if (docs.length === 0) {
             await pushSingleTableToFirestore(coreTable);

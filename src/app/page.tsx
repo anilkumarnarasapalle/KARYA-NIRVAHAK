@@ -478,6 +478,30 @@ export default function HomePage() {
               <div key={i} className="h-64 rounded-2xl bg-slate-200 animate-pulse" />
             ))}
           </div>
+        ) : nearbyShops.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3 shadow-sm">
+            <Store className="w-10 h-10 text-blue-600 mx-auto" />
+            <h3 className="text-lg font-extrabold text-slate-900">
+              No Registered Rental Shops in {location.city} Yet
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto">
+              Be the first verified rental shop, function hall, catering service, or photo studio in {location.city} on Karya Nirvahak.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3 pt-1">
+              <Link
+                href="/vendor"
+                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow"
+              >
+                Register Your Business Now →
+              </Link>
+              <Link
+                href="/explore?view=shops"
+                className="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs sm:text-sm font-bold"
+              >
+                Browse All Cities
+              </Link>
+            </div>
+          </div>
         ) : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {nearbyShops.slice(0, 8).map((shop) => (
@@ -618,56 +642,62 @@ export default function HomePage() {
       </section>
 
       {/* Trending Rentals */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">Trending Rentals</h2>
-            <p className="text-xs sm:text-sm text-slate-500">
-              Most booked equipment for weddings, functions &amp; corporate events
-            </p>
+      {trendingRentals.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">Trending Rentals</h2>
+              <p className="text-xs sm:text-sm text-slate-500">
+                Most booked equipment for weddings, functions &amp; corporate events
+              </p>
+            </div>
+            <Link href="/explore?sort=popularity" className="text-xs sm:text-sm font-bold text-blue-600 hover:underline flex items-center gap-1">
+              Explore More <ArrowRight className="w-4 h-4" />
+            </Link>
           </div>
-          <Link href="/explore?sort=popularity" className="text-xs sm:text-sm font-bold text-blue-600 hover:underline flex items-center gap-1">
-            Explore More <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-          {trendingRentals.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
-      </section>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            {trendingRentals.map((product) => (
+              <ProductCard key={product.id} product={product} />
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Best Rated Shops & Recently Added */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">Best Rated Shops</h2>
-            <p className="text-xs sm:text-sm text-slate-500">
-              Top-reviewed event suppliers with verified rental ratings
-            </p>
+      {bestRatedShops.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">Best Rated Shops</h2>
+              <p className="text-xs sm:text-sm text-slate-500">
+                Top-reviewed event suppliers with verified rental ratings
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {bestRatedShops.slice(0, 4).map((shop) => (
-            <ShopCard key={shop.id} shop={shop} />
-          ))}
-        </div>
-      </section>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {bestRatedShops.slice(0, 4).map((shop) => (
+              <ShopCard key={shop.id} shop={shop} />
+            ))}
+          </div>
+        </section>
+      )}
 
-      <section className="max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">Recently Added Equipment</h2>
-            <p className="text-xs sm:text-sm text-slate-500">Freshly stocked items ready for your dates</p>
+      {recentlyAdded.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">Recently Added Equipment</h2>
+              <p className="text-xs sm:text-sm text-slate-500">Freshly stocked items ready for your dates</p>
+            </div>
           </div>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {recentlyAdded.slice(0, 4).map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
-      </section>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {recentlyAdded.slice(0, 4).map((product) => (
+              <ProductCard key={product.id} product={product} />
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
