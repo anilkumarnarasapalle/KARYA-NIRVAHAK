@@ -197,8 +197,13 @@ export default function ProductDetailsPage() {
         return;
       }
       await refreshCart();
-      toast('Added to Cart with date-locked inventory!', 'success');
-      if (goCheckout) router.push('/cart');
+      toast(
+        goCheckout
+          ? 'Proceeding directly to Checkout!'
+          : 'Added to Cart with date-locked inventory!',
+        'success'
+      );
+      if (goCheckout) router.push('/checkout');
     } finally {
       setSubmitting(false);
     }

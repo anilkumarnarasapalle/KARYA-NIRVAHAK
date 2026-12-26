@@ -6,6 +6,7 @@ import { getCurrentUser, logAudit } from '@/services/auth';
 import { dispatchUserNotification } from '@/services/notifications';
 import { mapOrderRow } from '@/services/mappers';
 import { ORDER_STATUS_PIPELINE, OrderItem, OrderStatus } from '@/types';
+import { getDeliveryVerificationPin } from '@/utils/delivery';
 import { generateId, safeJsonParse } from '@/utils/format';
 
 function loadOrder(id: string) {
@@ -217,6 +218,78 @@ export async function PATCH(
       message: note,
       type: 'order',
       link: `/orders/${order.id}`,
+    });
+  } else if (action === 'delivery_checkin' && (isVendor || isAdmin)) {
+    const step = String(body.step || 'package_checked');
+    const stepNote =
+      step === 'contacted_customer'
+        ? `Delivery Executive contacted customer (${order.customerPhone}) prior to arrival.`
+        : 'Delivery Executive received package & verified delivery address, items, and schedule.';
+    const nextDeliveryStatus =
+      step === 'contacted_customer' ? 'Out for Delivery' : 'Packed';
+    const nextStatus =
+      order.status === 'Order Placed' || order.status === 'Shop Accepted'
+        ? 'Items Being Prepared'
+        : order.status;
+
+    timeline.push({ status: nextStatus, timestamp: nowStr, note: stepNote });
+    db.prepare(
+      `UPDATE orders SET status = ?, delivery_status = ?, timeline = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(nextStatus, nextDeliveryStatus, JSON.stringify(timeline), order.id);
+
+    if (step === 'contacted_customer') {
+      await dispatchUserNotification({
+        userId: order.userId,
+        orderId: order.id,
+        title: `Delivery Executive Contacting You (${order.orderNumber})`,
+        message: `${order.deliveryPersonName || 'Our delivery partner'} is reaching out to coordinate delivery. Share PIN ${getDeliveryVerificationPin(order.id, order.orderNumber)} upon handover.`,
+        type: 'order',
+        link: `/orders/${order.id}`,
+      });
+    }
+  } else if (action === 'verify_and_deliver' && (isVendor || isAdmin)) {
+    const expectedPin = getDeliveryVerificationPin(order.id, order.orderNumber);
+    const enteredPin = String(body.pin || '').trim();
+    if (!enteredPin || enteredPin !== expectedPin) {
+      return NextResponse.json(
+        { error: 'Invalid 4-digit Delivery Verification PIN. Ask the customer for their handover PIN.' },
+        { status: 400 }
+      );
+    }
+    const execNote = `Delivery verified via customer PIN & product handed over by ${order.deliveryPersonName || 'Delivery Executive'}.`;
+    timeline.push({ status: 'Delivered', timestamp: nowStr, note: execNote });
+    db.prepare(
+      `UPDATE orders SET status = 'Delivered', delivery_status = 'Delivered', timeline = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(JSON.stringify(timeline), order.id);
+
+    await dispatchUserNotification({
+      userId: order.userId,
+      orderId: order.id,
+      title: `Delivery Confirmed: ${order.orderNumber}`,
+      message: 'Handover verified successfully! Your booking has been delivered.',
+      type: 'order',
+      link: `/orders/${order.id}`,
+    });
+  } else if (action === 'confirm_delivery_received' && isOwner) {
+    if (order.status !== 'Out for Delivery' && order.status !== 'Items Being Prepared') {
+      return NextResponse.json({ error: 'Order is not currently out for delivery.' }, { status: 400 });
+    }
+    timeline.push({
+      status: 'Delivered',
+      timestamp: nowStr,
+      note: 'Customer verified & confirmed product delivery handover.',
+    });
+    db.prepare(
+      `UPDATE orders SET status = 'Delivered', delivery_status = 'Delivered', timeline = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(JSON.stringify(timeline), order.id);
+
+    await dispatchUserNotification({
+      userId: shopOwnerId,
+      orderId: order.id,
+      title: `Delivery Confirmed by Customer: ${order.orderNumber}`,
+      message: `${order.customerName} confirmed receipt of ${order.orderNumber}.`,
+      type: 'order',
+      link: '/vendor',
     });
   } else if (action === 'inspect_return' && (isVendor || isAdmin)) {
     const damageDeduction = Math.max(0, Math.min(order.securityDeposit, Number(body.damageDeduction || 0)));

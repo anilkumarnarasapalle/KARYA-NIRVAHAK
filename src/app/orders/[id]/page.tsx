@@ -7,6 +7,7 @@ import {
   AlertCircle,
   CheckCircle2,
   CreditCard,
+  KeyRound,
   MessageSquare,
   Phone,
   ShieldAlert,
@@ -16,6 +17,7 @@ import {
 import { useApp } from '@/components/AppProvider';
 import { ImageUploader } from '@/components/ImageUploader';
 import { ORDER_STATUS_PIPELINE, Order } from '@/types';
+import { getDeliveryExecProgress, getDeliveryVerificationPin } from '@/utils/delivery';
 import { formatINR, formatShortDate } from '@/utils/format';
 
 export default function OrderDetailPage() {
@@ -129,6 +131,8 @@ export default function OrderDetailPage() {
   const currentIdx = ORDER_STATUS_PIPELINE.indexOf(order.status);
   const canCancel = !['Out for Delivery', 'Delivered', 'Event Completed', 'Pickup Scheduled', 'Items Returned', 'Order Completed', 'Cancelled', 'Rejected'].includes(order.status);
   const canReview = !hasReviewed;
+  const deliveryPin = getDeliveryVerificationPin(order.id, order.orderNumber);
+  const execProgress = getDeliveryExecProgress(order);
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -206,15 +210,74 @@ export default function OrderDetailPage() {
           </div>
         )}
 
-        {order.deliveryPersonName && (
-          <div className="bg-blue-50 rounded-2xl p-3.5 text-xs flex flex-wrap items-center justify-between gap-2 border border-blue-100">
-            <div className="flex items-center gap-2 text-blue-900 font-semibold">
-              <Truck className="w-4 h-4 text-blue-600" />
-              Assigned Delivery Partner: <strong>{order.deliveryPersonName}</strong>
+        {/* Delivery Executive Handover & Verification Card */}
+        {order.status !== 'Cancelled' && order.status !== 'Rejected' && (
+          <div className="bg-gradient-to-r from-indigo-50 via-blue-50 to-emerald-50 rounded-2xl p-4 border border-blue-200 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-extrabold text-slate-900">
+                <Truck className="w-4 h-4 text-blue-600" />
+                Delivery Executive &amp; Handover Verification
+              </div>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-100 text-amber-950 border border-amber-300 font-black">
+                <KeyRound className="w-3.5 h-3.5 text-amber-700" />
+                Handover PIN: <span className="font-mono text-sm tracking-wider">{deliveryPin}</span>
+              </div>
             </div>
-            <span className="text-blue-700 font-bold flex items-center gap-1">
-              <Phone className="w-3.5 h-3.5" /> {order.deliveryPersonPhone}
-            </span>
+
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
+              {[
+                { label: 'Receive Package', done: execProgress.packageReceived },
+                { label: 'Check Delivery Data', done: execProgress.dataChecked },
+                { label: 'Travel to Customer', done: execProgress.travelingToCustomer },
+                { label: 'Contact Customer', done: execProgress.customerContacted },
+                { label: 'Verify Delivery PIN', done: execProgress.deliveryVerified },
+                { label: 'Hand Over & Confirm', done: execProgress.handedOver },
+              ].map((st) => (
+                <div
+                  key={st.label}
+                  className={`px-2 py-1.5 rounded-xl border text-[10px] font-bold text-center ${
+                    st.done
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white/80 text-slate-500 border-slate-200'
+                  }`}
+                >
+                  {st.done ? '✓ ' : ''}
+                  {st.label}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {order.deliveryPersonName ? (
+                <div className="flex flex-wrap items-center gap-3 text-blue-950 font-semibold">
+                  <span>
+                    Executive: <strong>{order.deliveryPersonName}</strong>
+                  </span>
+                  {order.deliveryPersonPhone && (
+                    <a
+                      href={`tel:${order.deliveryPersonPhone}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold hover:bg-blue-700"
+                    >
+                      <Phone className="w-3 h-3" /> Call {order.deliveryPersonPhone}
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <span className="text-slate-600">
+                  Share your 4-digit Handover PIN <strong>{deliveryPin}</strong> with the Delivery Executive upon arrival.
+                </span>
+              )}
+
+              {(order.status === 'Out for Delivery' || order.status === 'Items Being Prepared') && (
+                <button
+                  type="button"
+                  onClick={() => void handleAction('confirm_delivery_received')}
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
+                >
+                  ✓ Confirm Delivery Received
+                </button>
+              )}
+            </div>
           </div>
         )}
 

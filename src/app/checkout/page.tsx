@@ -7,15 +7,19 @@ import {
   Banknote,
   CheckCircle2,
   CreditCard,
+  KeyRound,
   Lock,
   QrCode,
+  RefreshCw,
   ShieldCheck,
   Smartphone,
   Tag,
+  XCircle,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
 import { COD_HANDLING_FEE, calculateRentalBreakdown, calculateStudioPackagePrice, getCateringRateForGuests } from '@/services/pricing';
 import { CartItem } from '@/types';
+import { getDeliveryVerificationPin } from '@/utils/delivery';
 import { daysBetween, formatINR } from '@/utils/format';
 
 export default function CheckoutPage() {
@@ -29,7 +33,10 @@ export default function CheckoutPage() {
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryCity, setDeliveryCity] = useState('');
   const [deliveryPincode, setDeliveryPincode] = useState('');
+  const [paymentRail, setPaymentRail] = useState<'UPI' | 'CARD' | 'COD'>('UPI');
   const [paymentMethod, setPaymentMethod] = useState('PhonePe');
+  const [paymentStage, setPaymentStage] = useState<'form' | 'checking' | 'failed' | 'confirmed'>('form');
+  const [paymentErrorMsg, setPaymentErrorMsg] = useState('');
   const [upiId, setUpiId] = useState('');
   const [utrRef, setUtrRef] = useState('');
   const [cardHolder, setCardHolder] = useState('');
@@ -41,7 +48,7 @@ export default function CheckoutPage() {
   const [couponDiscount, setCouponDiscount] = useState<{ percent: number; max: number; min: number } | null>(null);
 
   const [confirmedOrders, setConfirmedOrders] = useState<
-    Array<{ id: string; orderNumber: string; shopName: string; advancePaid: number; totalAmount: number }>
+    Array<{ id: string; orderNumber: string; shopName: string; advancePaid: number; totalAmount: number; paymentMethod?: string }>
   >([]);
 
   useEffect(() => {
@@ -164,17 +171,36 @@ export default function CheckoutPage() {
     toast(`Coupon ${d.coupon.code} applied!`, 'success');
   };
 
-  const handlePayAdvance = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (paymentMethod === 'Debit Card') {
-      const cleanDigits = cardDigits.replace(/\D/g, '');
-      if (cleanDigits.length < 12 || !cardHolder.trim() || !cardExpiry.trim() || cardCvv.length < 3) {
-        toast('Please enter valid Debit Card holder name, card number, expiry, and CVV.', 'error');
+  const handlePayAdvance = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!customerName.trim() || !customerPhone.trim() || !deliveryAddress.trim()) {
+      toast('Please complete your delivery address, contact name, and phone number.', 'error');
+      return;
+    }
+
+    setSubmitting(true);
+    setPaymentStage('checking');
+    setPaymentErrorMsg('');
+
+    try {
+      // Gateway / Method Pre-Verification
+      if (['PhonePe', 'Google Pay', 'BHIM UPI'].includes(paymentMethod) && upiId.trim() && !upiId.includes('@')) {
+        setPaymentErrorMsg('Entered UPI ID appears invalid (missing "@", e.g., name@okicici).');
+        setPaymentStage('failed');
+        toast('Payment verification failed. Retry or switch method.', 'error');
         return;
       }
-    }
-    setSubmitting(true);
-    try {
+
+      if (paymentMethod === 'Debit Card') {
+        const cleanDigits = cardDigits.replace(/\D/g, '');
+        if (cleanDigits.length < 12 || !cardHolder.trim() || !/^\d{2}\/\d{2}$/.test(cardExpiry.trim()) || cardCvv.length < 3) {
+          setPaymentErrorMsg('Card gateway declined: invalid card number, MM/YY expiry, or CVV.');
+          setPaymentStage('failed');
+          toast('Card payment verification failed. Please check details and retry.', 'error');
+          return;
+        }
+      }
+
       const idempotencyKey = `idem_${Date.now()}_${user?.id}`;
       const res = await fetch('/api/orders', {
         method: 'POST',
@@ -195,49 +221,135 @@ export default function CheckoutPage() {
       });
       const data = await res.json();
       if (!res.ok) {
+        setPaymentErrorMsg(data.error || 'Payment gateway or booking check failed.');
+        setPaymentStage('failed');
         toast(data.error || 'Order checkout failed', 'error');
         return;
       }
       setConfirmedOrders(data.orders || []);
+      setPaymentStage('confirmed');
       await refreshCart();
       await refreshNotifications();
-      toast('Advance payment successful! Booking confirmed.', 'success');
+      toast(
+        paymentMethod === 'Cash on Delivery'
+          ? 'COD Booking confirmed!'
+          : 'Payment Status: SUCCESS — Booking confirmed!',
+        'success'
+      );
+    } catch {
+      setPaymentErrorMsg('Network interruption during payment status check. No duplicate order was created.');
+      setPaymentStage('failed');
+      toast('Connection interrupted. You can safely retry payment.', 'error');
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (confirmedOrders.length > 0) {
+  if (paymentStage === 'checking') {
+    return (
+      <div className="max-w-lg mx-auto px-4 py-16">
+        <div className="bg-white rounded-3xl border border-blue-200 shadow-lg p-8 text-center space-y-4">
+          <div className="w-16 h-16 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+            <RefreshCw className="w-8 h-8 animate-spin" />
+          </div>
+          <h1 className="text-xl font-extrabold text-slate-900">Checking Payment Status...</h1>
+          <p className="text-xs text-slate-600">
+            Verifying your <strong>{paymentMethod}</strong> ({paymentRail}) authorization &amp; locking shop inventory.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (paymentStage === 'failed') {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-12">
+        <div className="bg-white rounded-3xl border border-rose-200 shadow-lg p-7 text-center space-y-5">
+          <div className="w-16 h-16 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+            <XCircle className="w-10 h-10" />
+          </div>
+          <div>
+            <span className="text-[11px] font-black uppercase px-3 py-1 rounded-full bg-rose-100 text-rose-800">
+              Payment Status: Failed
+            </span>
+            <h1 className="text-2xl font-extrabold text-slate-900 mt-2">
+              Payment Could Not Be Completed
+            </h1>
+            <p className="text-sm text-rose-700 font-semibold mt-1">{paymentErrorMsg}</p>
+            <p className="text-xs text-slate-500 mt-1">
+              Your cart items and delivery address are saved safely. Choose an option below:
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => void handlePayAdvance()}
+              className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" /> Retry Payment
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentStage('form')}
+              className="px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer"
+            >
+              Switch Payment Method (UPI / Card / COD)
+            </button>
+            <Link
+              href="/cart"
+              className="px-5 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold"
+            >
+              Cancel &amp; Back to Cart
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (confirmedOrders.length > 0 || paymentStage === 'confirmed') {
     return (
       <div className="max-w-2xl mx-auto px-4 py-10">
         <div className="bg-white rounded-3xl border border-emerald-200 shadow-lg p-6 sm:p-8 text-center space-y-5">
           <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
             <CheckCircle2 className="w-10 h-10" />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-            Your rental order has been confirmed!
-          </h1>
-          <p className="text-sm text-slate-600">
-            Advance payment was processed securely and your event inventory is locked for your dates.
-          </p>
+          <div>
+            <span className="text-[11px] font-black uppercase px-3 py-1 rounded-full bg-emerald-100 text-emerald-800">
+              Payment Status: {paymentMethod === 'Cash on Delivery' ? 'Pay on Delivery Confirmed' : 'Success'}
+            </span>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
+              Your order has been confirmed!
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Your booking is confirmed and assigned for preparation &amp; Delivery Executive dispatch.
+            </p>
+          </div>
 
           <div className="space-y-3 text-left">
-            {confirmedOrders.map((ord) => (
-              <div key={ord.id} className="bg-slate-50 rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs text-slate-500">Order ID</div>
-                  <div className="text-lg font-black text-blue-700">{ord.orderNumber}</div>
-                  <div className="text-xs font-semibold text-slate-700">{ord.shopName}</div>
+            {confirmedOrders.map((ord) => {
+              const pin = getDeliveryVerificationPin(ord.id, ord.orderNumber);
+              return (
+                <div key={ord.id} className="bg-slate-50 rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs text-slate-500">Order ID</div>
+                    <div className="text-lg font-black text-blue-700">{ord.orderNumber}</div>
+                    <div className="text-xs font-semibold text-slate-700">{ord.shopName}</div>
+                    <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 border border-amber-200">
+                      <KeyRound className="w-3.5 h-3.5" />
+                      Delivery Verification PIN: <span className="font-mono text-xs">{pin}</span>
+                    </div>
+                  </div>
+                  <div className="text-right text-xs">
+                    <div>Advance Paid: <strong className="text-emerald-700">{formatINR(ord.advancePaid)}</strong></div>
+                    <div>Remaining: <strong>{formatINR(ord.totalAmount - ord.advancePaid)}</strong></div>
+                    <Link href={`/orders/${ord.id}`} className="inline-block mt-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold hover:bg-blue-700">
+                      Track Delivery →
+                    </Link>
+                  </div>
                 </div>
-                <div className="text-right text-xs">
-                  <div>Advance Paid: <strong className="text-emerald-700">{formatINR(ord.advancePaid)}</strong></div>
-                  <div>Remaining: <strong>{formatINR(ord.totalAmount - ord.advancePaid)}</strong></div>
-                  <Link href={`/orders/${ord.id}`} className="inline-block mt-1.5 text-blue-600 font-bold hover:underline">
-                    Track Order →
-                  </Link>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="flex flex-wrap justify-center gap-3 pt-2">
@@ -265,7 +377,29 @@ export default function CheckoutPage() {
   }
 
   return (
-    <form onSubmit={handlePayAdvance} className="max-w-6xl mx-auto px-4 sm:px-6 py-6 grid lg:grid-cols-12 gap-6 items-start">
+    <form onSubmit={handlePayAdvance} className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      {/* Structured Customer Checkout & Payment Stepper */}
+      <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-xs flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+        {[
+          { step: '1. Delivery Address', done: Boolean(deliveryAddress.trim()) },
+          { step: '2. Select Payment (UPI / Card / COD)', done: true },
+          { step: '3. Payment Status Check', done: false },
+          { step: '4. Order Confirmation', done: false },
+        ].map((st, idx) => (
+          <div key={st.step} className="flex items-center gap-1.5">
+            <span
+              className={`w-5 h-5 rounded-full text-[10px] flex items-center justify-center font-black ${
+                st.done ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'
+              }`}
+            >
+              {idx + 1}
+            </span>
+            <span className={st.done ? 'text-slate-900' : 'text-slate-500'}>{st.step}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid lg:grid-cols-12 gap-6 items-start">
       <div className="lg:col-span-7 space-y-5">
         <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
           <h2 className="font-extrabold text-lg text-slate-900">1. Event Delivery Address &amp; Contact</h2>
@@ -326,44 +460,87 @@ export default function CheckoutPage() {
           </div>
         </div>
 
-        {/* Payment Method */}
+        {/* Payment Method (UPI / CARD / COD) */}
         <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-extrabold text-lg text-slate-900">2. Advance Payment Gateway</h2>
+            <h2 className="font-extrabold text-lg text-slate-900">2. Select Payment Method (UPI • Card • COD)</h2>
             <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
               <Lock className="w-3.5 h-3.5" /> 256-bit Secured
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          {/* 3 Standard Payment Rails */}
+          <div className="grid grid-cols-3 gap-2 text-xs">
             {[
-              { id: 'PhonePe', label: 'PhonePe UPI', sub: 'Instant UPI App', icon: Smartphone },
-              { id: 'Google Pay', label: 'Google Pay', sub: 'GPay UPI Intent', icon: Smartphone },
-              { id: 'BHIM UPI', label: 'BHIM UPI', sub: 'All Bank UPI IDs', icon: ShieldCheck },
-              { id: 'Debit Card', label: 'Debit Card', sub: 'Visa / RuPay / Master', icon: CreditCard },
-              { id: 'QR Scanner', label: 'QR Scanner', sub: 'Scan & Pay Any UPI', icon: QrCode },
-              { id: 'Cash on Delivery', label: 'Cash on Delivery', sub: `+₹${COD_HANDLING_FEE} Extra Charge`, icon: Banknote },
-            ].map((m) => (
+              {
+                id: 'UPI' as const,
+                title: 'UPI',
+                sub: 'PhonePe, GPay, BHIM, QR',
+                defaultMethod: 'PhonePe',
+                icon: Smartphone,
+              },
+              {
+                id: 'CARD' as const,
+                title: 'CARD',
+                sub: 'Debit / Credit Card',
+                defaultMethod: 'Debit Card',
+                icon: CreditCard,
+              },
+              {
+                id: 'COD' as const,
+                title: 'COD',
+                sub: `Pay on Delivery (+₹${COD_HANDLING_FEE})`,
+                defaultMethod: 'Cash on Delivery',
+                icon: Banknote,
+              },
+            ].map((rail) => (
               <button
-                key={m.id}
+                key={rail.id}
                 type="button"
-                onClick={() => setPaymentMethod(m.id)}
-                className={`p-3.5 rounded-2xl border text-left text-xs font-bold flex flex-col gap-1 cursor-pointer transition ${
-                  paymentMethod === m.id
-                    ? m.id === 'Cash on Delivery'
-                      ? 'border-amber-500 bg-amber-50 text-amber-900 ring-2 ring-amber-200'
-                      : 'border-blue-600 bg-blue-50 text-blue-800 ring-2 ring-blue-100'
-                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                onClick={() => {
+                  setPaymentRail(rail.id);
+                  setPaymentMethod(rail.defaultMethod);
+                }}
+                className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                  paymentRail === rail.id
+                    ? rail.id === 'COD'
+                      ? 'bg-amber-50 border-amber-500 text-amber-950 ring-2 ring-amber-200'
+                      : 'bg-blue-50 border-blue-600 text-blue-950 ring-2 ring-blue-100'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <m.icon className="w-5 h-5" />
-                <div>{m.label}</div>
-                <div className={`text-[10px] font-semibold ${m.id === 'Cash on Delivery' ? 'text-amber-700' : 'text-slate-500'}`}>
-                  {m.sub}
+                <div className="flex items-center gap-1.5 font-black">
+                  <rail.icon className="w-4 h-4" /> {rail.title}
                 </div>
+                <div className="text-[10px] opacity-80 mt-0.5">{rail.sub}</div>
               </button>
             ))}
           </div>
+
+          {paymentRail === 'UPI' && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { id: 'PhonePe', label: 'PhonePe UPI', icon: Smartphone },
+                { id: 'Google Pay', label: 'Google Pay', icon: Smartphone },
+                { id: 'BHIM UPI', label: 'BHIM UPI', icon: ShieldCheck },
+                { id: 'QR Scanner', label: 'QR Scanner', icon: QrCode },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPaymentMethod(m.id)}
+                  className={`p-3 rounded-xl border text-left text-xs font-bold flex items-center gap-2 cursor-pointer transition ${
+                    paymentMethod === m.id
+                      ? 'border-blue-600 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <m.icon className="w-4 h-4 shrink-0" />
+                  <span>{m.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {['PhonePe', 'Google Pay', 'BHIM UPI'].includes(paymentMethod) && (
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5 text-xs">
@@ -565,6 +742,7 @@ export default function CheckoutPage() {
             ? `Confirm Cash on Delivery (${formatINR(grandTotal)} on Delivery)`
             : `Pay Advance ${formatINR(advanceRequired)} via ${paymentMethod}`}
         </button>
+      </div>
       </div>
     </form>
   );

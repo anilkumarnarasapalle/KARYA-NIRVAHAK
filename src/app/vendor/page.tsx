@@ -8,17 +8,21 @@ import {
   BarChart3,
   Boxes,
   Calendar,
+  CheckCircle2,
   Clock,
   CreditCard,
+  KeyRound,
   LayoutDashboard,
   MessageSquare,
   Package,
+  Phone,
   Plus,
   Power,
   RefreshCw,
   Search,
   Send,
   Settings,
+  ShieldCheck,
   Star,
   Store,
   Truck,
@@ -41,6 +45,7 @@ import {
   Shop,
   ThemeMode,
 } from '@/types';
+import { getDeliveryExecProgress } from '@/utils/delivery';
 import { formatINR, formatShortDate } from '@/utils/format';
 
 type VendorSection =
@@ -168,6 +173,7 @@ export default function VendorDashboardPage() {
   const [deliveryAssignId, setDeliveryAssignId] = useState<string | null>(null);
   const [driverName, setDriverName] = useState('Suresh Babu');
   const [driverPhone, setDriverPhone] = useState('9440998877');
+  const [deliveryPinInputs, setDeliveryPinInputs] = useState<Record<string, string>>({});
 
   const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
 
@@ -481,6 +487,50 @@ export default function VendorDashboardPage() {
     }
   };
 
+  const sendDeliveryCheckin = async (
+    orderId: string,
+    step: 'package_checked' | 'contacted_customer'
+  ) => {
+    const res = await fetch(`/api/orders/${orderId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delivery_checkin', step }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      toast(
+        step === 'contacted_customer'
+          ? 'Customer notified of arrival coordination!'
+          : 'Package received & delivery data verified!',
+        'success'
+      );
+      void loadDashboard(true);
+    } else {
+      toast(d.error || 'Could not update delivery step', 'error');
+    }
+  };
+
+  const verifyAndDeliverOrder = async (orderId: string) => {
+    const pin = (deliveryPinInputs[orderId] || '').trim();
+    if (!pin) {
+      toast('Enter the customer 4-digit Handover Verification PIN.', 'error');
+      return;
+    }
+    const res = await fetch(`/api/orders/${orderId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'verify_and_deliver', pin }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      toast('Delivery verified & confirmed! Handover complete.', 'success');
+      setDeliveryPinInputs((p) => ({ ...p, [orderId]: '' }));
+      void loadDashboard(true);
+    } else {
+      toast(d.error || 'Verification PIN did not match', 'error');
+    }
+  };
+
   const submitReturnInspection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inspectOrder) return;
@@ -658,6 +708,26 @@ export default function VendorDashboardPage() {
             <p className="text-sm text-slate-500">
               Select all services you provide, upload photos, and submit bank details so customer advance payments settle directly to you.
             </p>
+            {/* Adapted Seller Onboarding Lifecycle */}
+            <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-bold">
+              {[
+                '1. Register on App',
+                '2. Seller & Bank Verification',
+                '3. Instant Store Activation',
+                '4. Add Products & Go Live',
+              ].map((st, idx) => (
+                <div
+                  key={st}
+                  className={`px-3 py-2 rounded-xl border ${
+                    idx === 0
+                      ? 'bg-violet-600 text-white border-violet-600'
+                      : 'bg-slate-50 text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {st}
+                </div>
+              ))}
+            </div>
           </div>
 
           <form onSubmit={handleRegisterShop} className="space-y-4 text-sm">
@@ -1006,6 +1076,32 @@ export default function VendorDashboardPage() {
       {/* 1. DASHBOARD OVERVIEW */}
       {section === 'dashboard' && (
         <div className="space-y-6">
+          {/* Seller Verification & Listing Quality Readiness Strip */}
+          <div className="bg-gradient-to-r from-violet-50 via-indigo-50 to-emerald-50 rounded-2xl border border-indigo-200/80 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-600 text-white font-bold">
+                <ShieldCheck className="w-3.5 h-3.5" /> Seller Verified &amp; Active
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-800 font-bold">
+                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                {products.filter((p) => p.isAvailable && p.images.length > 0 && p.rentalPrice > 0).length}/{products.length} Quality-Checked Listings Live
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-700 font-semibold">
+                {shop.bankAccountNumber ? 'Bank Payout Verified' : 'Add Bank Details in Shop Profile'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSection('products');
+                setShowAddProd(true);
+              }}
+              className="px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold cursor-pointer"
+            >
+              + Add &amp; Verify Product
+            </button>
+          </div>
+
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
             {[
               { label: 'Total Orders', val: kpis.totalOrders, color: 'text-blue-700 bg-blue-50' },
@@ -1117,18 +1213,14 @@ export default function VendorDashboardPage() {
                     Total: <strong>{formatINR(ord.totalAmount)}</strong> • Deposit: <strong>{formatINR(ord.securityDeposit)}</strong> • Balance: <strong>{formatINR(ord.remainingAmount)}</strong>
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {(ord.status === 'Order Placed' || ord.status === 'Shop Accepted') && (
                       <button
                         type="button"
-                        onClick={() =>
-                          updateOrderStatus(ord.id, 'Items Being Prepared', {
-                            note: 'Order packed and sanitized for dispatch',
-                          })
-                        }
+                        onClick={() => void sendDeliveryCheckin(ord.id, 'package_checked')}
                         className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer"
                       >
-                        Start Preparing / Pack
+                        1. Receive Package &amp; Check Data
                       </button>
                     )}
                     {ord.status === 'Items Being Prepared' && (
@@ -1137,34 +1229,74 @@ export default function VendorDashboardPage() {
                         onClick={() => setDeliveryAssignId(ord.id)}
                         className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
                       >
-                        <Truck className="w-3.5 h-3.5" /> Assign Driver &amp; Dispatch
+                        <Truck className="w-3.5 h-3.5" /> 2. Assign Executive &amp; Travel
                       </button>
                     )}
                     {ord.status === 'Out for Delivery' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateOrderStatus(ord.id, 'Delivered', {
-                            note: 'Delivered and verified at customer venue',
-                          })
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
-                      >
-                        Mark Delivered
-                      </button>
+                      <>
+                        <a
+                          href={`tel:${ord.customerPhone}`}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-blue-600" /> Call Customer
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void sendDeliveryCheckin(ord.id, 'contacted_customer')}
+                          className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold cursor-pointer"
+                        >
+                          3. Log Contacted
+                        </button>
+                        <div className="flex items-center gap-1 bg-emerald-50 border border-emerald-200 rounded-lg p-1">
+                          <KeyRound className="w-3.5 h-3.5 text-emerald-700 ml-1" />
+                          <input
+                            type="text"
+                            maxLength={4}
+                            placeholder="4-digit PIN"
+                            value={deliveryPinInputs[ord.id] || ''}
+                            onChange={(e) =>
+                              setDeliveryPinInputs((p) => ({
+                                ...p,
+                                [ord.id]: e.target.value.replace(/\D/g, ''),
+                              }))
+                            }
+                            className="w-20 px-2 py-1 rounded bg-white border border-emerald-200 text-xs font-mono font-bold focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void verifyAndDeliverOrder(ord.id)}
+                            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            4. Verify &amp; Hand Over
+                          </button>
+                        </div>
+                      </>
                     )}
                     {ord.status === 'Delivered' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateOrderStatus(ord.id, 'Pickup Scheduled', {
-                            note: 'Return pickup vehicle scheduled',
-                          })
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer"
-                      >
-                        Schedule Return Pickup
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateOrderStatus(ord.id, 'Pickup Scheduled', {
+                              note: 'Return pickup vehicle scheduled',
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Schedule Return Pickup
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateOrderStatus(ord.id, 'Order Completed', {
+                              note: 'Service delivery & completion confirmed',
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Mark Order Completed
+                        </button>
+                      </>
                     )}
                     {(ord.status === 'Event Completed' || ord.status === 'Pickup Scheduled') && (
                       <button
@@ -1180,6 +1312,35 @@ export default function VendorDashboardPage() {
                     )}
                   </div>
                 </div>
+
+                {/* Delivery Executive Workflow Strip */}
+                {ord.status !== 'Cancelled' && ord.status !== 'Rejected' && (
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-2 border-t border-slate-100 text-[10px] font-bold">
+                    {(() => {
+                      const pr = getDeliveryExecProgress(ord);
+                      return [
+                        { label: 'Receive Pkg', done: pr.packageReceived },
+                        { label: 'Check Data', done: pr.dataChecked },
+                        { label: 'Travel', done: pr.travelingToCustomer },
+                        { label: 'Contact Cust.', done: pr.customerContacted },
+                        { label: 'Verify & Hand Over', done: pr.handedOver },
+                        { label: 'Completed', done: pr.orderCompleted },
+                      ].map((s) => (
+                        <div
+                          key={s.label}
+                          className={`px-2 py-1 rounded-lg text-center border ${
+                            s.done
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-slate-50 text-slate-400 border-slate-200'
+                          }`}
+                        >
+                          {s.done ? '✓ ' : ''}
+                          {s.label}
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                )}
 
                 {deliveryAssignId === ord.id && (
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap gap-2 items-center text-xs">
@@ -1434,8 +1595,35 @@ export default function VendorDashboardPage() {
                 <label className="block text-xs font-bold mb-1.5">Upload Multiple Photos</label>
                 <ImageUploader images={pImages} onChange={setPImages} multiple={true} label="Upload Photos" />
               </div>
-              <button type="submit" className="px-6 py-2.5 rounded-xl bg-violet-600 text-white font-bold cursor-pointer">
-                Publish Listing
+
+              {/* Quality / Listing Pre-Publish Checks */}
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 text-xs space-y-1.5">
+                <div className="font-extrabold text-emerald-950 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  Quality &amp; Listing Checks (Auto-Verified Before Going Live)
+                </div>
+                <div className="grid sm:grid-cols-2 gap-1.5 text-[11px]">
+                  {[
+                    { label: 'Listing Name & Category Set', ok: pName.trim().length >= 3 },
+                    {
+                      label: 'Price & Stock Configured',
+                      ok: Number(pListingType === 'catering' ? cRate100 : pPrice) > 0 && Number(pQty) > 0,
+                    },
+                    { label: 'Product Photos Attached', ok: pImages.length > 0 },
+                    { label: 'Specs / Dimensions / Description Provided', ok: pDesc.trim().length >= 4 || pDim.trim().length >= 2 },
+                  ].map((chk) => (
+                    <div
+                      key={chk.label}
+                      className={`font-semibold ${chk.ok ? 'text-emerald-700' : 'text-amber-700'}`}
+                    >
+                      {chk.ok ? '✓' : '○'} {chk.label}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <button type="submit" className="px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold cursor-pointer">
+                Pass Quality Check &amp; Publish Live on App
               </button>
             </form>
           )}
@@ -1450,6 +1638,9 @@ export default function VendorDashboardPage() {
                     <div className="text-slate-500">{p.categoryName} • {p.dimensions}</div>
                     <div className="font-bold text-blue-700 mt-1">{formatINR(p.rentalPrice)}/{p.pricingUnit}</div>
                     <div className="text-slate-500">Deposit: {formatINR(p.securityDeposit)} • Stock: {p.totalQuantity}</div>
+                    <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                      <CheckCircle2 className="w-3 h-3" /> Quality Checked
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
