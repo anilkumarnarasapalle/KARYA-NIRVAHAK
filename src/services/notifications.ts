@@ -129,11 +129,16 @@ export async function sendEmailNotification(params: {
       error: null,
     };
   } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'SMTP delivery failed';
+    const friendly =
+      smtpHost.includes('gmail') && (rawMsg.includes('535') || rawMsg.includes('Username and Password'))
+        ? 'Gmail rejected SMTP_USER / SMTP_PASS (535). Use a 16-character Google App Password generated under 2-Step Verification → App Passwords.'
+        : rawMsg;
     return {
       provider: `smtp:${smtpHost}`,
       status: 'failed',
       messageId: null,
-      error: err instanceof Error ? err.message : 'SMTP delivery failed',
+      error: friendly,
     };
   }
 }

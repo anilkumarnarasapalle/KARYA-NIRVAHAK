@@ -107,6 +107,28 @@ export async function POST(req: NextRequest) {
 
     await flushFirestoreOutbox();
 
+    const deliveryFailures: string[] = [];
+    if (phoneResult && phoneResult.deliveryStatus !== 'sent') {
+      deliveryFailures.push(
+        `SMS OTP (${phoneResult.provider}): ${phoneResult.error || 'SMS gateway not configured or rejected'}`
+      );
+    }
+    if (emailResult && emailResult.deliveryStatus !== 'sent') {
+      deliveryFailures.push(
+        `Email OTP (${emailResult.provider}): ${emailResult.error || 'Email SMTP gateway not configured or rejected'}`
+      );
+    }
+
+    if (deliveryFailures.length > 0) {
+      return NextResponse.json(
+        {
+          error: `Unable to send real verification OTP. ${deliveryFailures.join(' | ')}`,
+          failures: deliveryFailures,
+        },
+        { status: 502 }
+      );
+    }
+
     return NextResponse.json({
       ok: true,
       expiresInSeconds: 600,
@@ -116,7 +138,6 @@ export async function POST(req: NextRequest) {
             challengeId: phoneResult.challengeId,
             deliveryStatus: phoneResult.deliveryStatus,
             provider: phoneResult.provider,
-            previewOtp: phoneResult.previewOtp,
           }
         : null,
       email: emailResult
@@ -125,7 +146,6 @@ export async function POST(req: NextRequest) {
             challengeId: emailResult.challengeId,
             deliveryStatus: emailResult.deliveryStatus,
             provider: emailResult.provider,
-            previewOtp: emailResult.previewOtp,
           }
         : null,
     });

@@ -27,7 +27,6 @@ interface OtpChannelState {
   target: string;
   deliveryStatus: string;
   provider: string;
-  previewOtp?: string;
   otpInput: string;
   verifiedToken: string;
 }
@@ -104,7 +103,6 @@ export default function AuthPage() {
           target: String(phoneData.target),
           deliveryStatus: String(phoneData.deliveryStatus),
           provider: String(phoneData.provider),
-          previewOtp: phoneData.previewOtp ? String(phoneData.previewOtp) : undefined,
           otpInput: '',
           verifiedToken: '',
         });
@@ -115,7 +113,6 @@ export default function AuthPage() {
           target: String(emailData.target),
           deliveryStatus: String(emailData.deliveryStatus),
           provider: String(emailData.provider),
-          previewOtp: emailData.previewOtp ? String(emailData.previewOtp) : undefined,
           otpInput: '',
           verifiedToken: '',
         });
@@ -547,6 +544,8 @@ export default function AuthPage() {
                       <div className="flex gap-2">
                         <input
                           type="text"
+                          name="kn-phone-otp-code"
+                          autoComplete="off"
                           inputMode="numeric"
                           maxLength={6}
                           required
@@ -567,26 +566,9 @@ export default function AuthPage() {
                           {verifyingChannel === 'phone' ? 'Checking...' : 'Verify'}
                         </button>
                       </div>
-
-                      {phoneOtpState.previewOtp && (
-                        <div className="flex items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 text-[11px] text-blue-900">
-                          <span>
-                            SMS Preview OTP ({phoneOtpState.provider}):{' '}
-                            <strong className="font-mono text-sm tracking-widest">{phoneOtpState.previewOtp}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPhoneOtpState((prev) =>
-                                prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
-                              )
-                            }
-                            className="font-bold underline cursor-pointer shrink-0"
-                          >
-                            Auto-fill
-                          </button>
-                        </div>
-                      )}
+                      <p className="text-[11px] text-slate-500">
+                        Enter the 6-digit verification code delivered to your mobile via SMS.
+                      </p>
                     </>
                   )}
                 </div>
@@ -615,6 +597,8 @@ export default function AuthPage() {
                       <div className="flex gap-2">
                         <input
                           type="text"
+                          name="kn-email-otp-code"
+                          autoComplete="off"
                           inputMode="numeric"
                           maxLength={6}
                           required
@@ -635,26 +619,9 @@ export default function AuthPage() {
                           {verifyingChannel === 'email' ? 'Checking...' : 'Verify'}
                         </button>
                       </div>
-
-                      {emailOtpState.previewOtp && (
-                        <div className="flex items-center justify-between gap-2 bg-violet-50 border border-violet-200 rounded-xl px-3 py-2 text-[11px] text-violet-900">
-                          <span>
-                            Email Preview OTP ({emailOtpState.provider}):{' '}
-                            <strong className="font-mono text-sm tracking-widest">{emailOtpState.previewOtp}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEmailOtpState((prev) =>
-                                prev ? { ...prev, otpInput: prev.previewOtp || '' } : prev
-                              )
-                            }
-                            className="font-bold underline cursor-pointer shrink-0"
-                          >
-                            Auto-fill
-                          </button>
-                        </div>
-                      )}
+                      <p className="text-[11px] text-slate-500">
+                        Check your inbox/spam for the 6-digit verification code sent via email.
+                      </p>
                     </>
                   )}
                 </div>

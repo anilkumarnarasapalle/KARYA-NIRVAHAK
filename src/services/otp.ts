@@ -264,7 +264,6 @@ export async function issueOtpChallenge(params: {
   challengeId: string;
   deliveryStatus: string;
   provider: string;
-  previewOtp?: string;
   error?: string | null;
 }> {
   const baseId = generateId('otp');
@@ -303,7 +302,6 @@ export async function issueOtpChallenge(params: {
       challengeId: signedChallengeToken,
       deliveryStatus: res.status,
       provider: res.provider,
-      previewOtp: res.status === 'sent' ? undefined : otp,
       error: res.error,
     };
   }
@@ -344,7 +342,6 @@ export async function issueOtpChallenge(params: {
     challengeId: signedChallengeToken,
     deliveryStatus: res.status,
     provider: res.provider,
-    previewOtp: res.status === 'sent' ? undefined : otp,
     error: res.error,
   };
 }
