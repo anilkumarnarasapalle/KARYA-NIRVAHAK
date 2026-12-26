@@ -31,7 +31,6 @@ import {
   Navigation,
   Package,
   Play,
-  RefreshCw,
   Scale,
   Search,
   Settings,
@@ -75,7 +74,6 @@ export function Navbar() {
     markNotificationRead,
     assistantHidden,
     setAssistantHidden,
-    triggerLiveRefresh,
     toast,
   } = useApp();
 
@@ -165,6 +163,11 @@ export function Navbar() {
   const isStrictAdmin =
     user?.role === 'admin' && user.email.toLowerCase() === 'anilkumarnarasapalle@gmail.com';
 
+  // Admin Portal uses its own dedicated enterprise navigation shell
+  if (pathname?.startsWith('/admin')) {
+    return null;
+  }
+
   return (
     <>
       <header
@@ -203,15 +206,6 @@ export function Navbar() {
                   ))}
                 </select>
               </div>
-              <button
-                type="button"
-                onClick={() => void triggerLiveRefresh(true)}
-                className="text-emerald-200 hover:text-white px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 flex items-center gap-1 cursor-pointer transition"
-                title="Refresh listings & orders"
-              >
-                <RefreshCw className="w-3 h-3 text-emerald-300" />
-                <span className="hidden sm:inline">Sync</span>
-              </button>
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new Event('kn-replay-welcome'))}
@@ -759,19 +753,6 @@ export function Navbar() {
                     {assistantHidden ? 'Show Help AI Assistant' : 'Hide Help AI Assistant'}
                   </span>
                   <Bot className="w-4 h-4 text-violet-600" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowLeftMenu(false);
-                    void triggerLiveRefresh(true);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <RefreshCw className="w-4 h-4 text-emerald-600" /> Refresh App Data Now
-                  </span>
                 </button>
 
                 {user && (

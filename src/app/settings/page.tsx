@@ -29,7 +29,6 @@ import {
   Sparkles,
   Sun,
   User as UserIcon,
-  Zap,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
 import { ImageUploader } from '@/components/ImageUploader';
@@ -66,10 +65,6 @@ export default function SettingsPage() {
     wishlistIds,
     assistantHidden,
     setAssistantHidden,
-    autoRefreshEnabled,
-    setAutoRefreshEnabled,
-    lastRefreshedAt,
-    triggerLiveRefresh,
     refreshUser,
     toast,
   } = useApp();
@@ -303,7 +298,7 @@ export default function SettingsPage() {
           <div>
             <h1 className="text-2xl font-black">Settings, Orders &amp; Support Hub</h1>
             <p className="text-xs sm:text-sm text-blue-100">
-              Manage your orders, wishlist, complaints, language, theme, auto-refresh, Help AI &amp; Android APK.
+              Manage your orders, wishlist, complaints, language, theme, Help AI &amp; Android APK.
             </p>
           </div>
         </div>
@@ -513,96 +508,52 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* Live Auto-Refresh, Help AI Assistant & Performance Controls (Replaces Firestore Card) */}
+      {/* Help AI Assistant Display Controls */}
       <section className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shrink-0 shadow">
-              <Zap className="w-5 h-5" />
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white flex items-center justify-center shrink-0 shadow">
+              <Bot className="w-5 h-5" />
             </div>
             <div>
               <h2 className="font-extrabold text-base text-slate-900">
-                Smart Auto-Refresh &amp; Help Assistant Controls
+                Help AI Assistant Controls
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Keep orders, item availability &amp; prices automatically refreshed in real time and customize your floating Help AI widget.
-                {lastRefreshedAt ? ` • Last synced ${new Date(lastRefreshedAt).toLocaleTimeString()}` : ''}
+                Drag the Help AI button anywhere on your screen, hide it when browsing, or reset its default corner position.
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => void triggerLiveRefresh(true)}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh Data Now
-          </button>
-        </div>
 
-        <div className="grid sm:grid-cols-2 gap-3 text-xs">
-          <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
-            <div>
-              <div className="font-extrabold text-slate-900">Auto-Refresh Marketplace (Flipkart-Style)</div>
-              <div className="text-slate-500 mt-0.5">
-                Silently updates listings, cart &amp; order statuses when switching back or every 45s.
-              </div>
-            </div>
+          <div className="flex items-center gap-2 text-xs shrink-0">
             <button
               type="button"
               onClick={() => {
-                const next = !autoRefreshEnabled;
-                setAutoRefreshEnabled(next);
-                toast(next ? 'Auto-Refresh enabled!' : 'Auto-Refresh paused.', 'info');
+                const next = !assistantHidden;
+                setAssistantHidden(next);
+                toast(next ? 'Help Assistant hidden.' : 'Help Assistant visible!', 'info');
               }}
-              className={`px-3.5 py-1.5 rounded-full font-bold shrink-0 cursor-pointer ${
-                autoRefreshEnabled
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-200 text-slate-700'
+              className={`px-3.5 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer ${
+                assistantHidden
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200'
               }`}
             >
-              {autoRefreshEnabled ? 'ON' : 'OFF'}
+              {assistantHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              {assistantHidden ? 'Show Help AI' : 'Hide Help AI'}
             </button>
-          </div>
-
-          <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="font-extrabold text-slate-900 flex items-center gap-1.5">
-                <Bot className="w-4 h-4 text-violet-600" /> Floating Help AI Assistant
-              </div>
-              <div className="text-slate-500 mt-0.5">
-                Drag it anywhere on screen or hide/show it anytime.
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !assistantHidden;
-                  setAssistantHidden(next);
-                  toast(next ? 'Help Assistant hidden.' : 'Help Assistant visible!', 'info');
-                }}
-                className={`px-3 py-1.5 rounded-xl font-bold flex items-center gap-1 cursor-pointer ${
-                  assistantHidden
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-rose-50 text-rose-700 border border-rose-200'
-                }`}
-              >
-                {assistantHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                {assistantHidden ? 'Show AI' : 'Hide AI'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAssistantHidden(false);
-                  window.dispatchEvent(new Event('kn-reset-assistant-pos'));
-                  toast('Help Assistant position reset to corner!', 'success');
-                }}
-                title="Reset dragged position"
-                className="p-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAssistantHidden(false);
+                window.dispatchEvent(new Event('kn-reset-assistant-pos'));
+                toast('Help Assistant position reset to corner!', 'success');
+              }}
+              title="Reset dragged position"
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset Position
+            </button>
           </div>
         </div>
       </section>
@@ -910,7 +861,7 @@ export default function SettingsPage() {
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                Package <span className="font-mono text-amber-300">com.karyanirvahak.app</span> • Auto-refresh enabled mobile app + PWA support.
+                Package <span className="font-mono text-amber-300">com.karyanirvahak.app</span> • Android mobile app + PWA support.
               </p>
             </div>
           </div>
@@ -969,7 +920,7 @@ export default function SettingsPage() {
             <strong>2. Open APK &amp; Allow Browser Install</strong> — grant “Install unknown apps” permission if prompted by Android.
           </div>
           <div className="bg-white/5 rounded-xl p-2.5 border border-white/10">
-            <strong>3. Launch Karya Nirvahak</strong> — enjoy live auto-refresh, GPS shop maps, OTP login &amp; order tracking.
+            <strong>3. Launch Karya Nirvahak</strong> — discover nearby shops, GPS maps, OTP login &amp; live order tracking.
           </div>
         </div>
       </section>

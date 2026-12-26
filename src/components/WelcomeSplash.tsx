@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { ArrowRight, Play, Sparkles, Volume2, VolumeX } from 'lucide-react';
 
 declare global {
@@ -10,6 +11,7 @@ declare global {
 }
 
 export function WelcomeSplash() {
+  const pathname = usePathname();
   const [status, setStatus] = useState<'idle' | 'visible' | 'fading' | 'hidden'>('idle');
   const [muted, setMuted] = useState(true);
   const [videoError, setVideoError] = useState(false);
@@ -41,6 +43,10 @@ export function WelcomeSplash() {
   useEffect(() => {
     try {
       const url = new URL(window.location.href);
+      if (url.pathname.startsWith('/admin')) {
+        setStatus('hidden');
+        return;
+      }
       if (url.searchParams.get('welcomed') === '1') {
         sessionStorage.setItem('kn_welcome_seen', '1');
         window.__knWelcomePlayed = true;
@@ -135,7 +141,7 @@ export function WelcomeSplash() {
     };
   }, [status, videoError, muted, dismiss]);
 
-  if (status === 'idle' || status === 'hidden') return null;
+  if (pathname?.startsWith('/admin') || status === 'idle' || status === 'hidden') return null;
 
   return (
     <div

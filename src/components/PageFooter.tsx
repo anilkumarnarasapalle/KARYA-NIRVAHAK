@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowUp,
@@ -11,15 +12,13 @@ import {
   Home,
   MessageSquareHeart,
   Package,
-  RefreshCw,
   Settings,
   Sparkles,
   Store,
 } from 'lucide-react';
-import { useApp } from './AppProvider';
 
 export function PageFooter() {
-  const { autoRefreshEnabled, triggerLiveRefresh, lastRefreshedAt } = useApp();
+  const pathname = usePathname();
   const [showFloatingTop, setShowFloatingTop] = useState(false);
 
   useEffect(() => {
@@ -31,13 +30,17 @@ export function PageFooter() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  if (pathname?.startsWith('/admin')) {
+    return null;
+  }
+
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <>
-      {/* Go To Top & Quick Footer at bottom of every page */}
+      {/* Go To Top & Quick Footer at bottom of every customer page */}
       <footer className="mt-10 border-t border-slate-200/80 bg-gradient-to-r from-indigo-950 via-slate-900 to-violet-950 text-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 pb-6 space-y-5">
           {/* Prominent Go To Top Bar */}
@@ -96,28 +99,6 @@ export function PageFooter() {
               <Link href="/settings" className="hover:text-amber-300 flex items-center gap-1">
                 <Settings className="w-3.5 h-3.5" /> Settings
               </Link>
-            </div>
-
-            <div className="flex items-center gap-2 text-[11px] text-slate-300">
-              <span
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border ${
-                  autoRefreshEnabled
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
-                    : 'bg-white/10 text-slate-300 border-white/15'
-                }`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${autoRefreshEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'}`} />
-                {autoRefreshEnabled ? 'Live Auto-Refresh On' : 'Auto-Refresh Off'}
-                {lastRefreshedAt ? ` • ${new Date(lastRefreshedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
-              </span>
-              <button
-                type="button"
-                onClick={() => void triggerLiveRefresh(true)}
-                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-                title="Refresh data now"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
             </div>
           </div>
         </div>

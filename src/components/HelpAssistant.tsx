@@ -267,7 +267,7 @@ export function HelpAssistant() {
     }
   };
 
-  if (assistantHidden) return null;
+  if (assistantHidden || pathname?.startsWith('/admin')) return null;
 
   const positionStyle: React.CSSProperties = pos
     ? { left: `${pos.x}px`, top: `${pos.y}px`, right: 'auto', bottom: 'auto' }

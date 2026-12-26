@@ -127,9 +127,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const triggerLiveRefresh = useCallback(
-    async (manual = false) => {
+    async () => {
       const activeEl = document.activeElement?.tagName;
-      if (!manual && (activeEl === 'INPUT' || activeEl === 'TEXTAREA' || activeEl === 'SELECT')) {
+      if (activeEl === 'INPUT' || activeEl === 'TEXTAREA' || activeEl === 'SELECT') {
         return;
       }
       lastRefreshMsRef.current = Date.now();
@@ -140,11 +140,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await Promise.all([refreshCart(), refreshWishlist(), refreshNotifications()]);
       }
       router.refresh();
-      if (manual) {
-        toast('Marketplace & account data refreshed!', 'success');
-      }
     },
-    [refreshUser, refreshCart, refreshWishlist, refreshNotifications, router, user, toast]
+    [refreshUser, refreshCart, refreshWishlist, refreshNotifications, router, user]
   );
 
   useEffect(() => {
@@ -178,19 +175,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [refreshUser]);
 
-  // Flipkart-style automatic silent background & focus refresh
+  // Automatic silent backend/focus refresh (no visible UI shown to customers)
   useEffect(() => {
     if (!autoRefreshEnabled) return;
 
     const handleVisibleOrOnline = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastRefreshMsRef.current > 15_000) {
-        void triggerLiveRefresh(false);
+        void triggerLiveRefresh();
       }
     };
 
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void triggerLiveRefresh(false);
+        void triggerLiveRefresh();
       }
     }, 45_000);
 
