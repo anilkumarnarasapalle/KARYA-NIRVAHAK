@@ -3,19 +3,22 @@ import { SignJWT, jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
 import { getDb } from '@/database/db';
 import { syncUserFromFirestoreById } from '@/database/firebaseSync';
-import { LanguageCode, ThemeMode, User, UserRole } from '@/types';
-import { generateId } from '@/utils/format';
+import { isAnyAdminUser, isMainAdminUser, MAIN_ADMIN_EMAIL } from '@/services/adminPermissions';
+import { AdminPermission, LanguageCode, ThemeMode, User, UserRole } from '@/types';
+import { generateId, safeJsonParse } from '@/utils/format';
 
 export const SECRET_STRING =
   process.env.EVENTKART_JWT_SECRET || 'eventkart-dev-secret-key-change-in-production-2026';
 export const JWT_SECRET = new TextEncoder().encode(SECRET_STRING);
 export const SESSION_COOKIE_NAME = 'ek_session';
 export const ACCOUNT_VAULT_COOKIE = 'kn_acct_vault';
-export const ADMIN_EMAIL = 'anilkumarnarasapalle@gmail.com';
+export const ADMIN_EMAIL = MAIN_ADMIN_EMAIL;
 
 export function isAdminUser(user: User | null | undefined): boolean {
-  return Boolean(user && user.role === 'admin' && user.email.toLowerCase() === ADMIN_EMAIL);
+  return isAnyAdminUser(user);
 }
+
+export { isMainAdminUser };
 
 // Simple in-memory sliding window rate limiter
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -137,8 +140,8 @@ export function hydrateUserIntoSqlite(user: User, passwordHash = ''): void {
     db.prepare(
       `INSERT OR IGNORE INTO users (
         id, name, email, phone, password_hash, role, address, city, area, pincode, lat, lng,
-        status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, is_sub_admin, admin_title, admin_permissions, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       user.id,
       user.name,
@@ -161,6 +164,9 @@ export function hydrateUserIntoSqlite(user: User, passwordHash = ''): void {
       user.emailVerified ? 1 : 0,
       user.firebaseUid || null,
       user.avatarUrl || null,
+      user.isSubAdmin ? 1 : 0,
+      user.adminTitle || '',
+      JSON.stringify(user.adminPermissions || []),
       user.createdAt || new Date().toISOString()
     );
   } catch {
@@ -169,10 +175,18 @@ export function hydrateUserIntoSqlite(user: User, passwordHash = ''): void {
 }
 
 export function mapUserRow(row: Record<string, unknown>): User {
+  const email = String(row.email);
+  const isMain = row.role === 'admin' && email.toLowerCase() === MAIN_ADMIN_EMAIL;
+  const isSub = !isMain && row.role === 'admin' && Boolean(row.is_sub_admin);
+  const rawPerms = row.admin_permissions;
+  const parsedPerms: AdminPermission[] = Array.isArray(rawPerms)
+    ? (rawPerms as AdminPermission[])
+    : safeJsonParse<AdminPermission[]>(String(rawPerms || '[]'), []);
+
   return {
     id: String(row.id),
     name: String(row.name),
-    email: String(row.email),
+    email,
     phone: String(row.phone),
     role: row.role as UserRole,
     address: String(row.address || ''),
@@ -190,6 +204,10 @@ export function mapUserRow(row: Record<string, unknown>): User {
     emailVerified: Boolean(row.email_verified),
     firebaseUid: row.firebase_uid ? String(row.firebase_uid) : null,
     avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
+    isMainAdmin: isMain,
+    isSubAdmin: isSub,
+    adminTitle: row.admin_title ? String(row.admin_title) : null,
+    adminPermissions: parsedPerms,
     createdAt: String(row.created_at),
   };
 }
@@ -206,7 +224,7 @@ export async function getCurrentUser(): Promise<User | null> {
     const db = getDb();
     let row = db
       .prepare(
-        `SELECT id, name, email, phone, role, address, city, area, pincode, lat, lng, status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, created_at
+        `SELECT id, name, email, phone, role, address, city, area, pincode, lat, lng, status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, is_sub_admin, admin_title, admin_permissions, created_at
          FROM users WHERE id = ?`
       )
       .get(decoded.userId) as Record<string, unknown> | undefined;
@@ -216,7 +234,7 @@ export async function getCurrentUser(): Promise<User | null> {
       if (hydrated) {
         row = db
           .prepare(
-            `SELECT id, name, email, phone, role, address, city, area, pincode, lat, lng, status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, created_at
+            `SELECT id, name, email, phone, role, address, city, area, pincode, lat, lng, status, language, theme, email_notifications, sms_notifications, phone_verified, email_verified, firebase_uid, avatar_url, is_sub_admin, admin_title, admin_permissions, created_at
              FROM users WHERE id = ?`
           )
           .get(decoded.userId) as Record<string, unknown> | undefined;

@@ -353,6 +353,9 @@ export function initSchema() {
     "ALTER TABLE users ADD COLUMN firebase_uid TEXT",
     "ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN is_sub_admin INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN admin_title TEXT DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN admin_permissions TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE orders ADD COLUMN cod_charge REAL NOT NULL DEFAULT 0",
     "ALTER TABLE shops ADD COLUMN service_types TEXT NOT NULL DEFAULT '[\"rentals\"]'",
     "ALTER TABLE shops ADD COLUMN catering_diet_type TEXT NOT NULL DEFAULT 'both'",
@@ -440,6 +443,13 @@ export function initSchema() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS platform_settings (
+      id TEXT PRIMARY KEY,
+      setting_value TEXT NOT NULL,
+      updated_by TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_firestore_outbox_seq ON _firestore_outbox(seq);
     CREATE INDEX IF NOT EXISTS idx_notif_deliveries_user ON notification_deliveries(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_otp_target ON otp_verifications(channel, target, created_at);
@@ -468,6 +478,7 @@ export function initSchema() {
     'audit_logs',
     'otp_verifications',
     'feedbacks',
+    'platform_settings',
   ];
 
   for (const tbl of syncTables) {

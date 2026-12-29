@@ -1,4 +1,31 @@
 export type UserRole = 'customer' | 'vendor' | 'admin';
+export type AdminPermission =
+  | 'view_overview'
+  | 'manage_orders'
+  | 'manage_payments'
+  | 'manage_shops'
+  | 'manage_users'
+  | 'manage_catalog'
+  | 'manage_disputes'
+  | 'manage_feedbacks'
+  | 'manage_audit'
+  | 'manage_settings';
+
+export interface PlatformSettings {
+  platformName: string;
+  supportEmail: string;
+  supportPhone: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  announcementText: string;
+  serviceFeePercent: number;
+  taxPercent: number;
+  advancePercent: number;
+  codHandlingFee: number;
+  allowCustomerRegistration: boolean;
+  allowVendorRegistration: boolean;
+  autoVerifyNewShops: boolean;
+}
 export type LanguageCode = 'en' | 'hi' | 'te' | 'ta' | 'kn' | 'es';
 export type ThemeMode = 'light' | 'dark';
 export type ServiceType = 'rentals' | 'hall' | 'catering' | 'studio';
@@ -68,6 +95,10 @@ export interface User {
   emailVerified?: boolean;
   firebaseUid?: string | null;
   avatarUrl?: string | null;
+  isSubAdmin?: boolean;
+  isMainAdmin?: boolean;
+  adminTitle?: string | null;
+  adminPermissions?: AdminPermission[];
   createdAt: string;
 }
 

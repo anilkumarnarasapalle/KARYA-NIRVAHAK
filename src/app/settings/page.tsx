@@ -71,7 +71,11 @@ export default function SettingsPage() {
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [selectedLocLabel, setSelectedLocLabel] = useState(location.label);
   const [notifOrders, setNotifOrders] = useState(true);
   const [notifChat, setNotifChat] = useState(true);
@@ -145,6 +149,11 @@ export default function SettingsPage() {
     if (user) {
       setName(user.name);
       setPhone(user.phone);
+      setEmail(
+        user.email.endsWith('@phone.karyanirvahak.in') || user.email.endsWith('@phone.eventkart.in')
+          ? ''
+          : user.email
+      );
       setAddress(user.address);
       setNotifEmail(user.emailNotifications !== false);
       setNotifSms(user.smsNotifications !== false);
@@ -185,6 +194,21 @@ export default function SettingsPage() {
       return;
     }
 
+    if (newPassword) {
+      if (newPassword.length < 6) {
+        toast('New password must be at least 6 characters.', 'error');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        toast('New password and confirm password do not match.', 'error');
+        return;
+      }
+      if (!currentPassword) {
+        toast('Please enter your current password to change password.', 'error');
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const res = await fetch('/api/auth/me', {
@@ -193,6 +217,7 @@ export default function SettingsPage() {
         body: JSON.stringify({
           name,
           phone,
+          email,
           address,
           city: matchedLoc.city,
           area: matchedLoc.area,
@@ -203,13 +228,18 @@ export default function SettingsPage() {
           theme,
           emailNotifications: notifEmail,
           smsNotifications: notifSms,
+          ...(newPassword ? { currentPassword, newPassword } : {}),
         }),
       });
+      const d = await res.json().catch(() => ({}));
       if (res.ok) {
         await refreshUser();
-        toast('Account, location & language preferences saved!', 'success');
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        toast('Account details, location & preferences saved!', 'success');
       } else {
-        toast('Could not save profile changes.', 'error');
+        toast(String(d.error || 'Could not save profile changes.'), 'error');
       }
     } finally {
       setSaving(false);
@@ -561,10 +591,10 @@ export default function SettingsPage() {
       {/* Account & Default Location Settings */}
       <form onSubmit={handleSaveProfile} className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4">
         <h2 className="font-extrabold text-lg text-slate-900 flex items-center gap-2">
-          <UserIcon className="w-5 h-5 text-violet-600" /> Profile &amp; Default Event Location
+          <UserIcon className="w-5 h-5 text-violet-600" /> Profile, Contact Details &amp; Location
         </h2>
 
-        <div className="grid sm:grid-cols-2 gap-4 text-sm">
+        <div className="grid sm:grid-cols-3 gap-4 text-sm">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
             <input
@@ -582,12 +612,52 @@ export default function SettingsPage() {
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="Mobile number"
+              placeholder="10-digit mobile number"
               disabled={!user}
               className="w-full px-3 py-2.5 rounded-xl border border-slate-200 disabled:bg-slate-50"
             />
           </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com (optional)"
+              disabled={!user || Boolean(user.isMainAdmin)}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 disabled:bg-slate-50"
+            />
+          </div>
         </div>
+
+        {user && (
+          <div className="bg-slate-50 rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="text-xs font-extrabold text-slate-800">Change Password (Optional)</div>
+            <div className="grid sm:grid-cols-3 gap-3 text-xs">
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Current password"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white"
+              />
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="New password (min 6 chars)"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white"
+              />
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Confirm new password"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white"
+              />
+            </div>
+          </div>
+        )}
 
         <div className="grid sm:grid-cols-2 gap-4 text-sm">
           <div>

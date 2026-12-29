@@ -247,9 +247,9 @@ export function ensureProductionAdminAndCleanDemoData(db: ReturnType<typeof getD
       ).run(adminEmail, adminHash);
     }
 
-    // Ensure no other user holds admin role
+    // Ensure unauthorized accounts do not hold admin role (preserve Main Admin + enabled Sub-Admins)
     db.prepare(
-      `UPDATE users SET role = 'customer' WHERE role = 'admin' AND lower(email) != ?`
+      `UPDATE users SET role = 'customer' WHERE role = 'admin' AND lower(email) != ? AND COALESCE(is_sub_admin, 0) = 0`
     ).run(adminEmail);
 
     const userPh = DEMO_USER_IDS.map(() => '?').join(', ');

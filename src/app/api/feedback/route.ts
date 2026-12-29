@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
 import { flushFirestoreOutbox } from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
+import { hasAdminPermission } from '@/services/adminPermissions';
 import { checkRateLimit, getCurrentUser, isAdminUser, logAudit } from '@/services/auth';
 import { dispatchUserNotification } from '@/services/notifications';
 import { generateId } from '@/utils/format';
@@ -134,8 +135,8 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   ensureSeeded();
   const user = await getCurrentUser();
-  if (!isAdminUser(user) || !user) {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
+  if (!isAdminUser(user) || !user || !hasAdminPermission(user, 'manage_feedbacks')) {
+    return NextResponse.json({ error: 'Admin feedback permission required' }, { status: 403 });
   }
 
   const body = await req.json();

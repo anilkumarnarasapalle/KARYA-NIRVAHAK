@@ -160,8 +160,7 @@ export function Navbar() {
     );
   };
 
-  const isStrictAdmin =
-    user?.role === 'admin' && user.email.toLowerCase() === 'anilkumarnarasapalle@gmail.com';
+  const isStrictAdmin = Boolean(user && (user.role === 'admin' || user.isSubAdmin));
 
   // Admin Portal uses its own dedicated enterprise navigation shell
   if (pathname?.startsWith('/admin')) {

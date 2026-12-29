@@ -8,10 +8,15 @@ import {
   ArrowUp,
   ArrowUpDown,
   BarChart3,
+  Check,
   Cloud,
   CreditCard,
+  Download,
+  Edit3,
   ExternalLink,
+  Globe,
   Image as ImageIcon,
+  KeyRound,
   Layers,
   Lock,
   LogOut,
@@ -21,18 +26,41 @@ import {
   Package,
   Power,
   RefreshCw,
+  Save,
   Search,
+  Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   Store,
   Sun,
   Tag,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
-import { Category, Order, ORDER_STATUS_PIPELINE, Product, Shop } from '@/types';
+import { LANGUAGES } from '@/i18n/translations';
+import {
+  ALL_ADMIN_PERMISSIONS,
+  DEFAULT_PLATFORM_SETTINGS,
+  hasAdminPermission,
+  isAnyAdminUser,
+  isMainAdminUser,
+  PERMISSION_PRESETS,
+} from '@/services/adminPermissions';
+import { PRESET_LOCATIONS } from '@/services/location';
+import {
+  AdminPermission,
+  Category,
+  LanguageCode,
+  Order,
+  ORDER_STATUS_PIPELINE,
+  PlatformSettings,
+  Product,
+  Shop,
+} from '@/types';
 import { formatINR } from '@/utils/format';
 
 type AdminTab =
@@ -44,6 +72,8 @@ type AdminTab =
   | 'catalog'
   | 'disputes'
   | 'feedbacks'
+  | 'sub_admins'
+  | 'settings'
   | 'audit';
 
 type SortOption =
@@ -88,11 +118,42 @@ interface RawFeedback {
   created_at?: string;
 }
 
+interface RawUserRecord {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: string;
+  city: string;
+  area?: string;
+  pincode?: string;
+  status: string;
+  is_sub_admin?: boolean;
+  admin_title?: string;
+  admin_permissions?: AdminPermission[];
+  created_at: string;
+}
+
+function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number | boolean>>) {
+  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 export default function AdminDashboardPage() {
-  const { user, authLoading, logout, theme, setTheme, toast } = useApp();
-  const isStrictAdmin = Boolean(
-    user && user.role === 'admin' && user.email.toLowerCase() === 'anilkumarnarasapalle@gmail.com'
-  );
+  const { user, authLoading, logout, theme, setTheme, language, setLanguage, location, setLocation, refreshUser, toast } =
+    useApp();
+
+  const isAuthorizedAdmin = isAnyAdminUser(user);
+  const isMainAdmin = isMainAdminUser(user);
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -105,7 +166,8 @@ export default function AdminDashboardPage() {
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
   const [kpis, setKpis] = useState<Record<string, number>>({});
-  const [users, setUsers] = useState<Array<Record<string, unknown>>>([]);
+  const [users, setUsers] = useState<RawUserRecord[]>([]);
+  const [subAdmins, setSubAdmins] = useState<RawUserRecord[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -117,11 +179,13 @@ export default function AdminDashboardPage() {
   const [banners, setBanners] = useState<Array<Record<string, unknown>>>([]);
   const [coupons, setCoupons] = useState<Array<Record<string, unknown>>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
   const [charts, setCharts] = useState<{
     popularCategories: Array<{ name: string; icon: string; total_bookings: number }>;
     locationDemand: Array<{ city: string; order_count: number; volume: number }>;
+    topShops?: Array<{ id: string; name: string; city: string; rating: number; reviews: number; temporaryClosed?: boolean }>;
     growthSeries: Array<{ month: string; users: number; shops: number; revenue: number }>;
-  }>({ popularCategories: [], locationDemand: [], growthSeries: [] });
+  }>({ popularCategories: [], locationDemand: [], topShops: [], growthSeries: [] });
 
   // Admin Management Forms
   const [newCatName, setNewCatName] = useState('');
@@ -143,6 +207,53 @@ export default function AdminDashboardPage() {
   } | null>(null);
   const [syncingFb, setSyncingFb] = useState(false);
 
+  // User Edit Modal State (in Users Directory)
+  const [editingUser, setEditingUser] = useState<RawUserRecord | null>(null);
+  const [editUserName, setEditUserName] = useState('');
+  const [editUserPhone, setEditUserPhone] = useState('');
+  const [editUserEmail, setEditUserEmail] = useState('');
+  const [editUserCity, setEditUserCity] = useState('');
+  const [editUserRole, setEditUserRole] = useState<'customer' | 'vendor'>('customer');
+  const [editUserStatus, setEditUserStatus] = useState<'active' | 'flagged' | 'suspended'>('active');
+
+  // Personal Admin Details Changing State
+  const [myAdminName, setMyAdminName] = useState('');
+  const [myAdminPhone, setMyAdminPhone] = useState('');
+  const [myAdminEmail, setMyAdminEmail] = useState('');
+  const [myAdminAddress, setMyAdminAddress] = useState('');
+  const [myAdminLocLabel, setMyAdminLocLabel] = useState(location.label);
+  const [myCurrPass, setMyCurrPass] = useState('');
+  const [myNewPass, setMyNewPass] = useState('');
+  const [myConfirmPass, setMyConfirmPass] = useState('');
+  const [savingMyProfile, setSavingMyProfile] = useState(false);
+  const [savingPlatformSettings, setSavingPlatformSettings] = useState(false);
+
+  // Sub-Admin Creation / Promotion Form State (Main Admin Only)
+  const [subMode, setSubMode] = useState<'create' | 'promote'>('create');
+  const [subName, setSubName] = useState('');
+  const [subEmail, setSubEmail] = useState('');
+  const [subPhone, setSubPhone] = useState('');
+  const [subPassword, setSubPassword] = useState('');
+  const [subTitle, setSubTitle] = useState('Operations Sub-Admin');
+  const [promoteUserId, setPromoteUserId] = useState('');
+  const [subPerms, setSubPerms] = useState<AdminPermission[]>([
+    'view_overview',
+    'manage_orders',
+    'manage_shops',
+    'manage_disputes',
+  ]);
+  const [savingSubAdmin, setSavingSubAdmin] = useState(false);
+
+  useEffect(() => {
+    if (user) {
+      setMyAdminName(user.name);
+      setMyAdminPhone(user.phone);
+      setMyAdminEmail(user.email);
+      setMyAdminAddress(user.address || '');
+      setMyAdminLocLabel(location.label);
+    }
+  }, [user, location.label]);
+
   const loadFirebaseStatus = useCallback(async () => {
     try {
       const r = await fetch('/api/firebase', { cache: 'no-store' });
@@ -154,7 +265,7 @@ export default function AdminDashboardPage() {
 
   const loadAdmin = useCallback(
     async (silent = false) => {
-      if (!isStrictAdmin) {
+      if (!isAuthorizedAdmin) {
         setLoading(false);
         return;
       }
@@ -165,6 +276,7 @@ export default function AdminDashboardPage() {
           const d = await res.json();
           setKpis(d.kpis || {});
           setUsers(d.users || []);
+          setSubAdmins(d.subAdmins || []);
           setShops(d.shops || []);
           setCategories(d.categories || []);
           setProducts(d.products || []);
@@ -175,13 +287,14 @@ export default function AdminDashboardPage() {
           setBanners(d.banners || []);
           setCoupons(d.coupons || []);
           setAuditLogs(d.auditLogs || []);
-          setCharts(d.charts || { popularCategories: [], locationDemand: [], growthSeries: [] });
+          if (d.platformSettings) setPlatformSettings(d.platformSettings);
+          setCharts(d.charts || { popularCategories: [], locationDemand: [], topShops: [], growthSeries: [] });
         }
       } finally {
         setLoading(false);
       }
     },
-    [isStrictAdmin]
+    [isAuthorizedAdmin]
   );
 
   const triggerFirebaseAction = async (action: 'push_all' | 'pull_all' | 'flush') => {
@@ -207,13 +320,15 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     void loadAdmin();
-    void loadFirebaseStatus();
+    if (hasAdminPermission(user, 'manage_audit')) {
+      void loadFirebaseStatus();
+    }
     const onLiveRefresh = () => {
       void loadAdmin(true);
     };
     window.addEventListener('kn-live-refresh', onLiveRefresh);
     return () => window.removeEventListener('kn-live-refresh', onLiveRefresh);
-  }, [loadAdmin, loadFirebaseStatus]);
+  }, [loadAdmin, loadFirebaseStatus, user]);
 
   const adminPatch = async (payload: Record<string, unknown>, successMsg: string) => {
     const res = await fetch('/api/admin/dashboard', {
@@ -221,14 +336,85 @@ export default function AdminDashboardPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       toast(successMsg, 'success');
       void loadAdmin(true);
+      return true;
     } else {
-      const d = await res.json();
-      toast(d.error || 'Admin action failed', 'error');
+      toast(String(d.error || 'Admin action failed'), 'error');
+      return false;
     }
   };
+
+  // Permitted Navigation Groups dynamically scoped to Main Admin vs Sub-Admin permissions
+  const navGroups = useMemo(() => {
+    const can = (p: AdminPermission) => hasAdminPermission(user, p);
+    const groups: Array<{
+      group: string;
+      items: Array<{ id: AdminTab; label: string; badge?: number; icon: React.ComponentType<{ className?: string }> }>;
+    }> = [
+      {
+        group: 'Operations',
+        items: [
+          ...(can('view_overview')
+            ? [{ id: 'overview' as AdminTab, label: 'Analytics & KPIs', icon: BarChart3 }]
+            : []),
+          ...(can('manage_orders')
+            ? [{ id: 'orders' as AdminTab, label: 'Orders Monitor', badge: orders.length, icon: Package }]
+            : []),
+          ...(can('manage_payments')
+            ? [{ id: 'payments' as AdminTab, label: 'Payments & Ledger', badge: payments.length, icon: CreditCard }]
+            : []),
+        ],
+      },
+      {
+        group: 'Marketplace Control',
+        items: [
+          ...(can('manage_shops')
+            ? [{ id: 'shops' as AdminTab, label: 'Shops Management', badge: shops.length, icon: Store }]
+            : []),
+          ...(can('manage_users')
+            ? [{ id: 'users' as AdminTab, label: 'Users & Moderation', badge: users.length, icon: Users }]
+            : []),
+          ...(can('manage_catalog')
+            ? [{ id: 'catalog' as AdminTab, label: 'Catalog, Coupons & Banners', icon: Layers }]
+            : []),
+        ],
+      },
+      {
+        group: 'Trust, Support & Governance',
+        items: [
+          ...(can('manage_disputes')
+            ? [{ id: 'disputes' as AdminTab, label: 'Disputes & Complaints', badge: kpis.openDisputes || undefined, icon: ShieldAlert }]
+            : []),
+          ...(can('manage_feedbacks')
+            ? [{ id: 'feedbacks' as AdminTab, label: 'Platform Feedbacks', badge: feedbacks.length, icon: MessageSquareHeart }]
+            : []),
+          ...(isMainAdmin
+            ? [{ id: 'sub_admins' as AdminTab, label: 'Sub-Admins & Access', badge: subAdmins.length, icon: UserPlus }]
+            : []),
+          { id: 'settings' as AdminTab, label: 'Admin Settings', icon: Settings },
+          ...(can('manage_audit')
+            ? [{ id: 'audit' as AdminTab, label: 'Audit Logs & Cloud DB', icon: Activity }]
+            : []),
+        ],
+      },
+    ];
+    return groups.filter((g) => g.items.length > 0);
+  }, [user, orders.length, payments.length, shops.length, users.length, kpis.openDisputes, feedbacks.length, isMainAdmin, subAdmins.length]);
+
+  const permittedTabIds = useMemo(
+    () => navGroups.flatMap((g) => g.items.map((i) => i.id)),
+    [navGroups]
+  );
+
+  // Ensure active tab is always permitted for Sub-Admins
+  useEffect(() => {
+    if (permittedTabIds.length > 0 && !permittedTabIds.includes(tab)) {
+      setTab(permittedTabIds[0]);
+    }
+  }, [permittedTabIds, tab]);
 
   const q = searchQuery.trim().toLowerCase();
 
@@ -378,41 +564,127 @@ export default function AdminDashboardPage() {
     );
   }, [auditLogs, q]);
 
-  const navGroups: Array<{
-    group: string;
-    items: Array<{ id: AdminTab; label: string; badge?: number; icon: React.ComponentType<{ className?: string }> }>;
-  }> = [
-    {
-      group: 'Operations',
-      items: [
-        { id: 'overview', label: 'Analytics & KPIs', icon: BarChart3 },
-        { id: 'orders', label: 'Orders Monitor', badge: orders.length, icon: Package },
-        { id: 'payments', label: 'Payments & Ledger', badge: payments.length, icon: CreditCard },
-      ],
-    },
-    {
-      group: 'Marketplace Control',
-      items: [
-        { id: 'shops', label: 'Shops Management', badge: shops.length, icon: Store },
-        { id: 'users', label: 'Users & Moderation', badge: users.length, icon: Users },
-        { id: 'catalog', label: 'Catalog, Coupons & Banners', icon: Layers },
-      ],
-    },
-    {
-      group: 'Trust, Support & System',
-      items: [
-        { id: 'disputes', label: 'Disputes & Complaints', badge: kpis.openDisputes || undefined, icon: ShieldAlert },
-        { id: 'feedbacks', label: 'Platform Feedbacks', badge: feedbacks.length, icon: MessageSquareHeart },
-        { id: 'audit', label: 'Audit Logs & Cloud DB', icon: Activity },
-      ],
-    },
-  ];
+  const saveMyAdminProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (myNewPass) {
+      if (myNewPass.length < 6) {
+        toast('New password must be at least 6 characters.', 'error');
+        return;
+      }
+      if (myNewPass !== myConfirmPass) {
+        toast('Passwords do not match.', 'error');
+        return;
+      }
+      if (!myCurrPass) {
+        toast('Enter your current password to set a new password.', 'error');
+        return;
+      }
+    }
+    const matchedLoc = PRESET_LOCATIONS.find((l) => l.label === myAdminLocLabel) || location;
+    setLocation(matchedLoc);
+    setSavingMyProfile(true);
+    try {
+      const res = await fetch('/api/auth/me', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: myAdminName,
+          phone: myAdminPhone,
+          ...(isMainAdmin ? {} : { email: myAdminEmail }),
+          address: myAdminAddress,
+          city: matchedLoc.city,
+          area: matchedLoc.area,
+          pincode: matchedLoc.pincode,
+          lat: matchedLoc.lat,
+          lng: matchedLoc.lng,
+          language,
+          theme,
+          ...(myNewPass ? { currentPassword: myCurrPass, newPassword: myNewPass } : {}),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(String(d.error || 'Could not update admin profile.'), 'error');
+        return;
+      }
+      await refreshUser();
+      setMyCurrPass('');
+      setMyNewPass('');
+      setMyConfirmPass('');
+      toast('Admin profile & security details updated!', 'success');
+      void loadAdmin(true);
+    } finally {
+      setSavingMyProfile(false);
+    }
+  };
+
+  const handleCreateOrPromoteSubAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSubAdmin(true);
+    try {
+      if (subMode === 'create') {
+        const ok = await adminPatch(
+          {
+            action: 'create_sub_admin',
+            name: subName,
+            email: subEmail,
+            phone: subPhone,
+            password: subPassword,
+            adminTitle: subTitle,
+            permissions: subPerms,
+          },
+          `Sub-Admin "${subName}" enabled with ${subPerms.length} permission(s)!`
+        );
+        if (ok) {
+          setSubName('');
+          setSubEmail('');
+          setSubPhone('');
+          setSubPassword('');
+        }
+      } else {
+        if (!promoteUserId) {
+          toast('Select an existing user to promote as Sub-Admin.', 'error');
+          return;
+        }
+        const ok = await adminPatch(
+          {
+            action: 'promote_sub_admin',
+            userId: promoteUserId,
+            adminTitle: subTitle,
+            permissions: subPerms,
+          },
+          'User promoted & enabled as Sub-Admin!'
+        );
+        if (ok) setPromoteUserId('');
+      }
+    } finally {
+      setSavingSubAdmin(false);
+    }
+  };
+
+  const toggleSubAdminPermission = async (sa: RawUserRecord, perm: AdminPermission) => {
+    const curr = new Set<AdminPermission>(
+      Array.isArray(sa.admin_permissions) ? sa.admin_permissions : []
+    );
+    if (curr.has(perm)) curr.delete(perm);
+    else curr.add(perm);
+    await adminPatch(
+      {
+        action: 'update_sub_admin_permissions',
+        userId: sa.id,
+        adminTitle: sa.admin_title || 'Sub-Admin',
+        permissions: Array.from(curr),
+        status: sa.status,
+      },
+      `Updated permissions for ${sa.name}`
+    );
+  };
 
   const activeTabLabel =
-    navGroups.flatMap((g) => g.items).find((i) => i.id === tab)?.label || 'Analytics & KPIs';
+    navGroups.flatMap((g) => g.items).find((i) => i.id === tab)?.label || 'Admin Portal';
 
-  // Strict Admin Auth Gate (no customer chrome shown)
-  if (!authLoading && !isStrictAdmin) {
+  // Strict Admin Auth Gate
+  if (!authLoading && !isAuthorizedAdmin) {
     return (
       <div className="min-h-screen -mb-16 md:mb-0 bg-gradient-to-br from-slate-950 via-emerald-950 to-slate-900 text-white flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-slate-900/90 border border-emerald-500/30 rounded-3xl p-8 text-center shadow-2xl space-y-5">
@@ -425,7 +697,7 @@ export default function AdminDashboardPage() {
             </div>
             <h1 className="text-2xl font-black mt-1">Admin Control Center</h1>
             <p className="text-xs text-slate-300 mt-2 leading-relaxed">
-              Restricted portal for the authorized platform administrator. Standard customer features are disabled here.
+              Restricted portal for the Main Admin and authorized Sub-Admins. Sign in with your administrator credentials.
             </p>
           </div>
           {user && (
@@ -464,10 +736,10 @@ export default function AdminDashboardPage() {
   }
 
   const maxRev = Math.max(1, ...charts.growthSeries.map((g) => g.revenue));
+  const promotableUsers = users.filter((u) => !u.is_sub_admin && u.role !== 'admin');
 
   const renderSidebarContent = (isMobile = false) => (
     <div className="flex flex-col h-full bg-slate-950 text-slate-100">
-      {/* Admin Brand */}
       <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-slate-950 flex items-center justify-center shrink-0 shadow">
@@ -478,7 +750,7 @@ export default function AdminDashboardPage() {
               Karya Nirvahak
             </div>
             <div className="text-[10px] font-black uppercase tracking-widest text-emerald-400">
-              Admin Portal
+              {isMainAdmin ? 'Main Admin Portal' : 'Sub-Admin Portal'}
             </div>
           </div>
         </div>
@@ -493,13 +765,14 @@ export default function AdminDashboardPage() {
         )}
       </div>
 
-      {/* Admin Identity */}
       <div className="px-4 py-3 border-b border-slate-800/80 bg-slate-900/60">
         <div className="text-xs font-bold text-white truncate">{user?.name}</div>
         <div className="text-[11px] text-emerald-400 truncate">{user?.email}</div>
+        <div className="mt-1 inline-block text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+          {isMainAdmin ? 'Full Access' : user?.adminTitle || 'Sub-Admin'}
+        </div>
       </div>
 
-      {/* Nav Groups */}
       <nav className="flex-1 overflow-y-auto p-3 space-y-5">
         {navGroups.map((grp) => (
           <div key={grp.group} className="space-y-1">
@@ -547,7 +820,6 @@ export default function AdminDashboardPage() {
         ))}
       </nav>
 
-      {/* Admin Utility Footer */}
       <div className="p-3 border-t border-slate-800 space-y-1.5 text-xs">
         <button
           type="button"
@@ -577,12 +849,10 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="min-h-screen -mb-16 md:mb-0 flex bg-slate-100 text-slate-900">
-      {/* Desktop Persistent Admin Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 border-r border-slate-800 sticky top-0 h-screen">
         {renderSidebarContent(false)}
       </aside>
 
-      {/* Mobile Slide-Out Admin Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div onClick={() => setMobileNavOpen(false)} className="fixed inset-0 bg-slate-950/70" />
@@ -592,9 +862,7 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* Main Admin Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Enterprise Admin Top Header */}
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -606,8 +874,13 @@ export default function AdminDashboardPage() {
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-                Admin Operations Center
+              <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-2">
+                <span>Admin Operations Center</span>
+                {platformSettings.maintenanceMode && (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black">
+                    MAINTENANCE MODE ON
+                  </span>
+                )}
               </div>
               <h1 className="text-lg sm:text-xl font-black text-slate-900 truncate">
                 {activeTabLabel}
@@ -616,7 +889,7 @@ export default function AdminDashboardPage() {
           </div>
 
           <div className="flex items-center gap-2 text-xs">
-            {kpis.openDisputes > 0 && (
+            {kpis.openDisputes > 0 && hasAdminPermission(user, 'manage_disputes') && (
               <button
                 type="button"
                 onClick={() => {
@@ -639,8 +912,8 @@ export default function AdminDashboardPage() {
         </header>
 
         <div className="flex-1 p-4 sm:p-6 space-y-6 max-w-7xl w-full mx-auto">
-          {/* Operational Search, Sort & Filter Toolbar */}
-          {tab !== 'overview' && (
+          {/* Operational Search, Sort & Export Toolbar */}
+          {!['overview', 'settings', 'sub_admins'].includes(tab) && (
             <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center gap-3">
               <div className="relative flex-1 min-w-[220px]">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -678,7 +951,7 @@ export default function AdminDashboardPage() {
                   <option value="all">All Roles</option>
                   <option value="customer">Customers Only</option>
                   <option value="vendor">Shop Owners Only</option>
-                  <option value="admin">Admins Only</option>
+                  <option value="admin">Admins &amp; Sub-Admins</option>
                 </select>
               )}
 
@@ -736,30 +1009,108 @@ export default function AdminDashboardPage() {
                   <option value="resolved">Resolved</option>
                 </select>
               )}
+
+              {['orders', 'payments', 'shops', 'users'].includes(tab) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tab === 'orders') {
+                      downloadCsv(
+                        'karya-nirvahak-orders.csv',
+                        ['Order ID', 'Customer', 'Shop', 'Delivery Date', 'Pickup Date', 'Total', 'Advance', 'Status'],
+                        filteredOrders.map((o) => [
+                          o.orderNumber,
+                          o.customerName,
+                          o.shopName || '',
+                          o.deliveryDate,
+                          o.pickupDate,
+                          o.totalAmount,
+                          o.advancePaid,
+                          o.status,
+                        ])
+                      );
+                    } else if (tab === 'payments') {
+                      downloadCsv(
+                        'karya-nirvahak-payments.csv',
+                        ['Txn Ref', 'Order #', 'Customer', 'Shop', 'Type', 'Method', 'Amount', 'Status', 'Timestamp'],
+                        filteredPayments.map((p) => [
+                          p.transaction_ref,
+                          p.order_number || p.order_id,
+                          p.user_name || '',
+                          p.shop_name || '',
+                          p.payment_type,
+                          p.method,
+                          p.amount,
+                          p.status,
+                          p.created_at,
+                        ])
+                      );
+                    } else if (tab === 'shops') {
+                      downloadCsv(
+                        'karya-nirvahak-shops.csv',
+                        ['Shop Name', 'City', 'Area', 'Phone', 'Rating', 'Items', 'Status', 'Accepting Orders'],
+                        filteredShops.map((s) => [
+                          s.name,
+                          s.city,
+                          s.area,
+                          s.phone,
+                          s.rating,
+                          s.availableItemsCount || 0,
+                          s.status,
+                          !s.temporaryClosed,
+                        ])
+                      );
+                    } else if (tab === 'users') {
+                      downloadCsv(
+                        'karya-nirvahak-users.csv',
+                        ['Name', 'Email', 'Phone', 'Role', 'Sub-Admin', 'City', 'Status'],
+                        filteredUsers.map((u) => [
+                          u.name,
+                          u.email,
+                          u.phone,
+                          u.role,
+                          Boolean(u.is_sub_admin),
+                          u.city,
+                          u.status,
+                        ])
+                      );
+                    }
+                    toast(`Exported ${tab} CSV report!`, 'success');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" /> Export CSV
+                </button>
+              )}
             </div>
           )}
 
           {/* 1. ANALYTICS & KPIs OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
                 {[
-                  { label: 'Total Users', val: kpis.totalUsers ?? 0 },
-                  { label: 'Active Shops', val: `${kpis.activeShops ?? 0}/${kpis.totalShops ?? 0}` },
-                  { label: 'Total Products', val: kpis.totalProducts ?? 0 },
-                  { label: 'Inventory Units', val: kpis.totalInventoryUnits ?? 0 },
-                  { label: 'Total Orders', val: kpis.totalOrders ?? 0 },
-                  { label: 'Active Rentals', val: kpis.activeRentals ?? 0 },
-                  { label: 'Completed', val: kpis.completedRentals ?? 0 },
-                  { label: 'Cancelled', val: kpis.cancelledOrders ?? 0 },
-                  { label: 'Platform Volume', val: formatINR(kpis.totalRevenue ?? 0) },
-                  { label: 'Monthly Revenue', val: formatINR(kpis.monthlyRevenue ?? 0) },
-                  { label: 'Flagged Accounts', val: kpis.flaggedUsers ?? 0 },
-                  { label: 'Open Disputes', val: kpis.openDisputes ?? 0 },
+                  { label: 'Total Users', val: kpis.totalUsers ?? 0, accent: 'border-l-blue-500' },
+                  { label: 'Active Sub-Admins', val: kpis.subAdminsCount ?? 0, accent: 'border-l-indigo-500' },
+                  { label: 'Active Shops', val: `${kpis.activeShops ?? 0}/${kpis.totalShops ?? 0}`, accent: 'border-l-emerald-500' },
+                  { label: 'Total Products', val: kpis.totalProducts ?? 0, accent: 'border-l-violet-500' },
+                  { label: 'Inventory Units', val: kpis.totalInventoryUnits ?? 0, accent: 'border-l-cyan-500' },
+                  { label: 'Total Orders', val: kpis.totalOrders ?? 0, accent: 'border-l-amber-500' },
+                  { label: 'Active Rentals', val: kpis.activeRentals ?? 0, accent: 'border-l-sky-500' },
+                  { label: 'Completed', val: kpis.completedRentals ?? 0, accent: 'border-l-emerald-600' },
+                  { label: 'Cancelled', val: kpis.cancelledOrders ?? 0, accent: 'border-l-rose-500' },
+                  { label: 'Platform Volume', val: formatINR(kpis.totalRevenue ?? 0), accent: 'border-l-emerald-700' },
+                  { label: 'Monthly Revenue', val: formatINR(kpis.monthlyRevenue ?? 0), accent: 'border-l-teal-600' },
+                  { label: 'Avg Order Value', val: formatINR(kpis.avgOrderValue ?? 0), accent: 'border-l-fuchsia-500' },
+                  { label: 'Deposits Held', val: formatINR(kpis.totalDepositsHeld ?? 0), accent: 'border-l-purple-600' },
+                  { label: 'Open Disputes', val: kpis.openDisputes ?? 0, accent: 'border-l-rose-600' },
                 ].map((k) => (
-                  <div key={k.label} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-                    <div className="text-[11px] font-semibold text-slate-500">{k.label}</div>
-                    <div className="text-xl font-black text-slate-900 mt-1">{k.val}</div>
+                  <div
+                    key={k.label}
+                    className={`bg-white rounded-2xl border border-slate-200 border-l-4 ${k.accent} p-3.5 shadow-sm`}
+                  >
+                    <div className="text-[11px] font-semibold text-slate-500 truncate">{k.label}</div>
+                    <div className="text-lg font-black text-slate-900 mt-1 truncate">{k.val}</div>
                   </div>
                 ))}
               </div>
@@ -800,15 +1151,19 @@ export default function AdminDashboardPage() {
 
                 <div className="lg:col-span-3 bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-3">
                   <h3 className="font-bold text-sm text-slate-900">Location-Wise Demand</h3>
-                  {charts.locationDemand.map((l) => (
-                    <div key={l.city} className="p-3 rounded-xl bg-slate-50 text-xs flex justify-between items-center">
-                      <div>
-                        <div className="font-bold text-slate-900">{l.city}</div>
-                        <div className="text-slate-500">{l.order_count} orders</div>
+                  {charts.locationDemand.length === 0 ? (
+                    <div className="text-xs text-slate-400">No orders placed yet.</div>
+                  ) : (
+                    charts.locationDemand.map((l) => (
+                      <div key={l.city} className="p-3 rounded-xl bg-slate-50 text-xs flex justify-between items-center">
+                        <div>
+                          <div className="font-bold text-slate-900">{l.city}</div>
+                          <div className="text-slate-500">{l.order_count} orders</div>
+                        </div>
+                        <div className="font-bold text-emerald-700">{formatINR(l.volume)}</div>
                       </div>
-                      <div className="font-bold text-emerald-700">{formatINR(l.volume)}</div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -928,7 +1283,7 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* 4. SHOPS MANAGEMENT (No Approve/Reject; Availability Toggle, Verified, Featured, Suspend) */}
+          {/* 4. SHOPS MANAGEMENT */}
           {tab === 'shops' && (
             <div className="space-y-3">
               {filteredShops.length === 0 ? (
@@ -1069,76 +1424,221 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* 5. USERS & ACCOUNT MODERATION */}
+          {/* 5. USERS & EDIT DETAILS / MODERATION */}
           {tab === 'users' && (
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b text-slate-600 uppercase">
-                  <tr>
-                    <th className="p-4">Name</th>
-                    <th className="p-4">Email / Phone</th>
-                    <th className="p-4">Role</th>
-                    <th className="p-4">City</th>
-                    <th className="p-4">Status</th>
-                    <th className="p-4">Moderation</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredUsers.map((u) => (
-                    <tr key={String(u.id)}>
-                      <td className="p-4 font-bold">{String(u.name)}</td>
-                      <td className="p-4">
-                        {String(u.email)} • {String(u.phone)}
-                      </td>
-                      <td className="p-4 capitalize font-semibold">{String(u.role)}</td>
-                      <td className="p-4">{String(u.city)}</td>
-                      <td className="p-4">
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
-                            u.status === 'active'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : u.status === 'flagged'
-                              ? 'bg-amber-50 text-amber-800'
-                              : 'bg-rose-50 text-rose-700'
-                          }`}
+            <div className="space-y-4">
+              {editingUser && (
+                <div className="bg-white rounded-3xl border border-emerald-300 p-5 shadow-md space-y-4 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
+                      <Edit3 className="w-4 h-4 text-emerald-600" />
+                      Edit User Details: {editingUser.name}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setEditingUser(null)}
+                      className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-bold mb-1">Full Name</label>
+                      <input
+                        value={editUserName}
+                        onChange={(e) => setEditUserName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Phone Number</label>
+                      <input
+                        value={editUserPhone}
+                        onChange={(e) => setEditUserPhone(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Email Address</label>
+                      <input
+                        value={editUserEmail}
+                        onChange={(e) => setEditUserEmail(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">City</label>
+                      <input
+                        value={editUserCity}
+                        onChange={(e) => setEditUserCity(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    {editingUser.role !== 'admin' && (
+                      <div>
+                        <label className="block font-bold mb-1">Account Role</label>
+                        <select
+                          value={editUserRole}
+                          onChange={(e) => setEditUserRole(e.target.value as 'customer' | 'vendor')}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
                         >
-                          {String(u.status)}
-                        </span>
-                      </td>
-                      <td className="p-4 flex gap-2">
-                        {u.status !== 'suspended' && u.role !== 'admin' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              adminPatch(
-                                { action: 'update_user', userId: u.id, status: 'suspended' },
-                                'User blocked/suspended'
-                              )
-                            }
-                            className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 font-bold cursor-pointer"
-                          >
-                            Block / Suspend
-                          </button>
-                        )}
-                        {u.status !== 'active' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              adminPatch(
-                                { action: 'update_user', userId: u.id, status: 'active' },
-                                'User reactivated'
-                              )
-                            }
-                            className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 font-bold cursor-pointer"
-                          >
-                            Activate
-                          </button>
-                        )}
-                      </td>
+                          <option value="customer">Customer</option>
+                          <option value="vendor">Shop Owner / Vendor</option>
+                        </select>
+                      </div>
+                    )}
+                    <div>
+                      <label className="block font-bold mb-1">Status</label>
+                      <select
+                        value={editUserStatus}
+                        onChange={(e) =>
+                          setEditUserStatus(e.target.value as 'active' | 'flagged' | 'suspended')
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                      >
+                        <option value="active">Active</option>
+                        <option value="flagged">Flagged</option>
+                        <option value="suspended">Suspended</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await adminPatch(
+                          {
+                            action: 'admin_edit_user',
+                            userId: editingUser.id,
+                            name: editUserName,
+                            phone: editUserPhone,
+                            email: editUserEmail,
+                            city: editUserCity,
+                            role: editUserRole,
+                            status: editUserStatus,
+                          },
+                          `Updated details for ${editUserName}`
+                        );
+                        if (ok) setEditingUser(null);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                    >
+                      Save User Details
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingUser(null)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b text-slate-600 uppercase">
+                    <tr>
+                      <th className="p-4">Name</th>
+                      <th className="p-4">Email / Phone</th>
+                      <th className="p-4">Role</th>
+                      <th className="p-4">City</th>
+                      <th className="p-4">Status</th>
+                      <th className="p-4">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredUsers.map((u) => (
+                      <tr key={String(u.id)}>
+                        <td className="p-4 font-bold">{String(u.name)}</td>
+                        <td className="p-4">
+                          {String(u.email)} • {String(u.phone)}
+                        </td>
+                        <td className="p-4 capitalize font-semibold">
+                          {u.is_sub_admin ? `Sub-Admin (${u.admin_title || 'Ops'})` : String(u.role)}
+                        </td>
+                        <td className="p-4">{String(u.city)}</td>
+                        <td className="p-4">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                              u.status === 'active'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : u.status === 'flagged'
+                                ? 'bg-amber-50 text-amber-800'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {String(u.status)}
+                          </span>
+                        </td>
+                        <td className="p-4 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingUser(u);
+                              setEditUserName(u.name);
+                              setEditUserPhone(u.phone);
+                              setEditUserEmail(u.email);
+                              setEditUserCity(u.city);
+                              setEditUserRole(u.role === 'vendor' ? 'vendor' : 'customer');
+                              setEditUserStatus(
+                                (u.status as 'active' | 'flagged' | 'suspended') || 'active'
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded bg-blue-50 text-blue-700 font-bold cursor-pointer flex items-center gap-1"
+                          >
+                            <Edit3 className="w-3 h-3" /> Edit
+                          </button>
+                          {u.status !== 'suspended' && u.role !== 'admin' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminPatch(
+                                  { action: 'update_user', userId: u.id, status: 'suspended' },
+                                  'User blocked/suspended'
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-rose-50 text-rose-700 font-bold cursor-pointer"
+                            >
+                              Block / Suspend
+                            </button>
+                          )}
+                          {u.status !== 'active' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminPatch(
+                                  { action: 'update_user', userId: u.id, status: 'active' },
+                                  'User reactivated'
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 font-bold cursor-pointer"
+                            >
+                              Activate
+                            </button>
+                          )}
+                          {isMainAdmin && u.email.toLowerCase() !== 'anilkumarnarasapalle@gmail.com' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminPatch(
+                                  { action: 'delete_user', userId: u.id },
+                                  `Removed account ${u.email}`
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-bold cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -1563,7 +2063,642 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* 9. AUDIT LOGS & CLOUD DATABASE HEALTH */}
+          {/* 9. SUB-ADMINS & PERMISSION DELEGATION (MAIN ADMIN ONLY) */}
+          {tab === 'sub_admins' && isMainAdmin && (
+            <div className="space-y-6">
+              <form
+                onSubmit={handleCreateOrPromoteSubAdmin}
+                className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-black text-base text-slate-900 flex items-center gap-2">
+                      <UserPlus className="w-5 h-5 text-emerald-600" /> Enable Sub-Admin &amp; Assign Specific Functions
+                    </h2>
+                    <p className="text-slate-500 mt-0.5">
+                      Create a new Sub-Admin account or promote an existing user, and select exactly which admin features they are allowed to access.
+                    </p>
+                  </div>
+                  <div className="flex gap-1.5 bg-slate-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setSubMode('create')}
+                      className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                        subMode === 'create' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      New Sub-Admin Account
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubMode('promote')}
+                      className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                        subMode === 'promote' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Promote Existing User
+                    </button>
+                  </div>
+                </div>
+
+                {subMode === 'create' ? (
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div>
+                      <label className="block font-bold mb-1">Full Name *</label>
+                      <input
+                        required
+                        value={subName}
+                        onChange={(e) => setSubName(e.target.value)}
+                        placeholder="e.g. Karthik Reddy"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Email *</label>
+                      <input
+                        type="email"
+                        required
+                        value={subEmail}
+                        onChange={(e) => setSubEmail(e.target.value)}
+                        placeholder="subadmin@example.com"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Mobile Number *</label>
+                      <input
+                        type="tel"
+                        required
+                        value={subPhone}
+                        onChange={(e) => setSubPhone(e.target.value)}
+                        placeholder="10-digit mobile"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Password *</label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={subPassword}
+                        onChange={(e) => setSubPassword(e.target.value)}
+                        placeholder="Min 6 characters"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Role / Title</label>
+                      <input
+                        value={subTitle}
+                        onChange={(e) => setSubTitle(e.target.value)}
+                        placeholder="Operations Sub-Admin"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold mb-1">Select Existing User *</label>
+                      <select
+                        value={promoteUserId}
+                        onChange={(e) => setPromoteUserId(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                      >
+                        <option value="">-- Choose user by name / email --</option>
+                        {promotableUsers.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name} ({u.email} • {u.phone} • {u.role})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Sub-Admin Role Title</label>
+                      <input
+                        value={subTitle}
+                        onChange={(e) => setSubTitle(e.target.value)}
+                        placeholder="e.g., Support Lead"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Quick Role Presets */}
+                <div className="space-y-2">
+                  <div className="font-bold text-slate-700">Quick Permission Presets:</div>
+                  <div className="flex flex-wrap gap-2">
+                    {PERMISSION_PRESETS.map((preset) => (
+                      <button
+                        key={preset.name}
+                        type="button"
+                        onClick={() => {
+                          setSubTitle(preset.title);
+                          setSubPerms(preset.permissions);
+                        }}
+                        className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 font-bold text-slate-800 cursor-pointer"
+                      >
+                        {preset.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Granular Function Checkboxes */}
+                <div className="space-y-2">
+                  <div className="font-bold text-slate-700">
+                    Select Specific Functions Enabled for this Sub-Admin ({subPerms.length}/{ALL_ADMIN_PERMISSIONS.length}):
+                  </div>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {ALL_ADMIN_PERMISSIONS.map((perm) => {
+                      const active = subPerms.includes(perm.key);
+                      return (
+                        <button
+                          key={perm.key}
+                          type="button"
+                          onClick={() =>
+                            setSubPerms((prev) =>
+                              active ? prev.filter((p) => p !== perm.key) : [...prev, perm.key]
+                            )
+                          }
+                          className={`p-3 rounded-2xl border text-left transition cursor-pointer flex items-start gap-2.5 ${
+                            active
+                              ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div
+                            className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${
+                              active ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-400'
+                            }`}
+                          >
+                            {active && <Check className="w-3.5 h-3.5" />}
+                          </div>
+                          <div>
+                            <div className="font-bold">{perm.label}</div>
+                            <div className="text-[11px] opacity-80">{perm.description}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingSubAdmin}
+                  className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs cursor-pointer disabled:opacity-60"
+                >
+                  {savingSubAdmin
+                    ? 'Saving...'
+                    : subMode === 'create'
+                    ? 'Create & Enable Sub-Admin'
+                    : 'Promote User to Sub-Admin'}
+                </button>
+              </form>
+
+              {/* Active Sub-Admins Directory */}
+              <div className="space-y-3">
+                <h3 className="font-extrabold text-sm text-slate-900">
+                  Authorized Sub-Admins ({subAdmins.length})
+                </h3>
+                {subAdmins.length === 0 ? (
+                  <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+                    No Sub-Admins configured yet. Use the form above to enable Sub-Admins with custom functions.
+                  </div>
+                ) : (
+                  subAdmins.map((sa) => {
+                    const perms = Array.isArray(sa.admin_permissions) ? sa.admin_permissions : [];
+                    return (
+                      <div
+                        key={sa.id}
+                        className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-4 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-black text-sm text-slate-900">{sa.name}</span>
+                              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold">
+                                {sa.admin_title || 'Sub-Admin'}
+                              </span>
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                                  sa.status === 'active'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-rose-50 text-rose-700'
+                                }`}
+                              >
+                                {sa.status}
+                              </span>
+                            </div>
+                            <div className="text-slate-500 mt-0.5">
+                              {sa.email} • {sa.phone}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminPatch(
+                                  {
+                                    action: 'update_sub_admin_permissions',
+                                    userId: sa.id,
+                                    adminTitle: sa.admin_title,
+                                    permissions: perms,
+                                    status: sa.status === 'active' ? 'suspended' : 'active',
+                                  },
+                                  sa.status === 'active' ? 'Sub-Admin suspended' : 'Sub-Admin re-enabled'
+                                )
+                              }
+                              className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer ${
+                                sa.status === 'active'
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  : 'bg-emerald-600 text-white'
+                              }`}
+                            >
+                              {sa.status === 'active' ? 'Pause Access' : 'Re-Enable'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminPatch(
+                                  { action: 'revoke_sub_admin', userId: sa.id },
+                                  `Revoked Sub-Admin access for ${sa.name}`
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold cursor-pointer"
+                            >
+                              Revoke Sub-Admin
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] font-bold text-slate-600 mb-2">
+                            Click any function pill below to toggle Sub-Admin permission live:
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {ALL_ADMIN_PERMISSIONS.map((perm) => {
+                              const enabled = perms.includes(perm.key);
+                              return (
+                                <button
+                                  key={perm.key}
+                                  type="button"
+                                  onClick={() => void toggleSubAdminPermission(sa, perm.key)}
+                                  className={`px-2.5 py-1.5 rounded-xl font-bold border transition cursor-pointer ${
+                                    enabled
+                                      ? 'bg-emerald-600 text-white border-emerald-600'
+                                      : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {enabled ? '✓ ' : '+ '}
+                                  {perm.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 10. ADMIN SETTINGS (PERSONAL PROFILE & PLATFORM CONFIGURATION) */}
+          {tab === 'settings' && (
+            <div className="space-y-6">
+              {/* Personal Admin Account & Contact Details Changing */}
+              <form
+                onSubmit={saveMyAdminProfile}
+                className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-4 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-black text-base text-slate-900 flex items-center gap-2">
+                      <KeyRound className="w-5 h-5 text-emerald-600" /> My Admin Account Details &amp; Security
+                    </h2>
+                    <p className="text-slate-500 mt-0.5">
+                      Update your phone number, email, name, address, display preferences, or password directly.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2" data-no-translate="true">
+                    <Globe className="w-4 h-4 text-blue-600" />
+                    <select
+                      value={language}
+                      onChange={(e) => void setLanguage(e.target.value as LanguageCode)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold"
+                    >
+                      {LANGUAGES.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.nativeName} ({l.englishName})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Full Name *</label>
+                    <input
+                      required
+                      value={myAdminName}
+                      onChange={(e) => setMyAdminName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Phone Number *</label>
+                    <input
+                      required
+                      value={myAdminPhone}
+                      onChange={(e) => setMyAdminPhone(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Email {isMainAdmin ? '(Main Admin Locked)' : ''}
+                    </label>
+                    <input
+                      type="email"
+                      value={myAdminEmail}
+                      disabled={isMainAdmin}
+                      onChange={(e) => setMyAdminEmail(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 disabled:bg-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Base City / Area</label>
+                    <select
+                      value={myAdminLocLabel}
+                      onChange={(e) => setMyAdminLocLabel(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                    >
+                      {PRESET_LOCATIONS.map((loc) => (
+                        <option key={loc.label} value={loc.label}>
+                          {loc.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Office / Contact Address</label>
+                  <input
+                    value={myAdminAddress}
+                    onChange={(e) => setMyAdminAddress(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+
+                <div className="bg-slate-50 rounded-2xl border border-slate-200 p-4 space-y-2.5">
+                  <div className="font-bold text-slate-800">Change Password (Optional)</div>
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <input
+                      type="password"
+                      value={myCurrPass}
+                      onChange={(e) => setMyCurrPass(e.target.value)}
+                      placeholder="Current password"
+                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                    />
+                    <input
+                      type="password"
+                      value={myNewPass}
+                      onChange={(e) => setMyNewPass(e.target.value)}
+                      placeholder="New password (min 6 chars)"
+                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                    />
+                    <input
+                      type="password"
+                      value={myConfirmPass}
+                      onChange={(e) => setMyConfirmPass(e.target.value)}
+                      placeholder="Confirm new password"
+                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingMyProfile}
+                  className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <Save className="w-4 h-4" />
+                  {savingMyProfile ? 'Saving Details...' : 'Save Admin Profile & Security'}
+                </button>
+              </form>
+
+              {/* Platform Configuration & Fee Controls (requires manage_settings) */}
+              {hasAdminPermission(user, 'manage_settings') && (
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm space-y-5 text-xs">
+                  <div>
+                    <h2 className="font-black text-base text-slate-900 flex items-center gap-2">
+                      <Sliders className="w-5 h-5 text-blue-600" /> Platform Configuration, Fees &amp; Controls
+                    </h2>
+                    <p className="text-slate-500 mt-0.5">
+                      Control marketplace fees, registration rules, support contacts, and maintenance status.
+                    </p>
+                  </div>
+
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Platform Name</label>
+                      <input
+                        value={platformSettings.platformName}
+                        onChange={(e) =>
+                          setPlatformSettings((p) => ({ ...p, platformName: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Support Email</label>
+                      <input
+                        value={platformSettings.supportEmail}
+                        onChange={(e) =>
+                          setPlatformSettings((p) => ({ ...p, supportEmail: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Support Phone</label>
+                      <input
+                        value={platformSettings.supportPhone}
+                        onChange={(e) =>
+                          setPlatformSettings((p) => ({ ...p, supportPhone: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Service Fee (%)</label>
+                      <input
+                        type="number"
+                        value={platformSettings.serviceFeePercent}
+                        onChange={(e) =>
+                          setPlatformSettings((p) => ({
+                            ...p,
+                            serviceFeePercent: Number(e.target.value || 0),
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">GST / Tax (%)</label>
+                      <input
+                        type="number"
+                        value={platformSettings.taxPercent}
+                        onChange={(e) =>
+                          setPlatformSettings((p) => ({
+                            ...p,
+                            taxPercent: Number(e.target.value || 0),
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Advance Booking (%)</label>
+                      <input
+                        type="number"
+                        value={platformSettings.advancePercent}
+                        onChange={(e) =>
+                          setPlatformSettings((p) => ({
+                            ...p,
+                            advancePercent: Number(e.target.value || 40),
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">COD Fee (₹)</label>
+                      <input
+                        type="number"
+                        value={platformSettings.codHandlingFee}
+                        onChange={(e) =>
+                          setPlatformSettings((p) => ({
+                            ...p,
+                            codHandlingFee: Number(e.target.value || 0),
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Global Platform Announcement (optional)
+                    </label>
+                    <input
+                      value={platformSettings.announcementText}
+                      onChange={(e) =>
+                        setPlatformSettings((p) => ({ ...p, announcementText: e.target.value }))
+                      }
+                      placeholder="e.g., Muhurtham season extra delivery fleet active across Tirupati..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                    />
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+                    {[
+                      {
+                        key: 'maintenanceMode' as const,
+                        label: 'Maintenance Mode',
+                        desc: 'Show maintenance notice',
+                      },
+                      {
+                        key: 'allowCustomerRegistration' as const,
+                        label: 'Customer Signups',
+                        desc: 'Allow new customers',
+                      },
+                      {
+                        key: 'allowVendorRegistration' as const,
+                        label: 'Shop Owner Signups',
+                        desc: 'Allow new business partners',
+                      },
+                      {
+                        key: 'autoVerifyNewShops' as const,
+                        label: 'Auto-Verify Shops',
+                        desc: 'Grant verified badge automatically',
+                      },
+                    ].map((tog) => {
+                      const val = Boolean(platformSettings[tog.key]);
+                      return (
+                        <button
+                          key={tog.key}
+                          type="button"
+                          onClick={() =>
+                            setPlatformSettings((p) => ({ ...p, [tog.key]: !p[tog.key] }))
+                          }
+                          className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                            val
+                              ? tog.key === 'maintenanceMode'
+                                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                                : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                              : 'bg-slate-50 border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between font-bold">
+                            <span>{tog.label}</span>
+                            <span>{val ? 'ON' : 'OFF'}</span>
+                          </div>
+                          <div className="text-[11px] opacity-75 mt-0.5">{tog.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {platformSettings.maintenanceMode && (
+                    <div>
+                      <label className="block font-bold text-rose-800 mb-1">Maintenance Notice Message</label>
+                      <input
+                        value={platformSettings.maintenanceMessage}
+                        onChange={(e) =>
+                          setPlatformSettings((p) => ({ ...p, maintenanceMessage: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-rose-300 bg-rose-50"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={savingPlatformSettings}
+                    onClick={async () => {
+                      setSavingPlatformSettings(true);
+                      try {
+                        await adminPatch(
+                          { action: 'save_platform_settings', ...platformSettings },
+                          'Platform configuration saved!'
+                        );
+                      } finally {
+                        setSavingPlatformSettings(false);
+                      }
+                    }}
+                    className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer disabled:opacity-60"
+                  >
+                    {savingPlatformSettings ? 'Saving Settings...' : 'Save Platform Settings'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 11. AUDIT LOGS & CLOUD DATABASE HEALTH */}
           {tab === 'audit' && (
             <div className="space-y-5">
               <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
@@ -1642,9 +2777,10 @@ export default function AdminDashboardPage() {
           )}
         </div>
 
-        {/* Clean Admin-Only Footer with Go to Top */}
         <footer className="border-t border-slate-200 bg-white px-4 sm:px-6 py-3 flex items-center justify-between text-xs text-slate-500">
-          <span>Karya Nirvahak Admin Control Portal</span>
+          <span>
+            {platformSettings.platformName} {isMainAdmin ? 'Main Admin' : 'Sub-Admin'} Control Portal
+          </span>
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}

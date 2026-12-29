@@ -7,6 +7,7 @@ import {
   hydrateFromFirestore,
   pushAllTablesToFirestore,
 } from '@/database/firebaseSync';
+import { hasAdminPermission } from '@/services/adminPermissions';
 import { getCurrentUser, isAdminUser } from '@/services/auth';
 
 export async function GET() {
@@ -20,8 +21,8 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   ensureSeeded();
   const user = await getCurrentUser();
-  if (!isAdminUser(user)) {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
+  if (!isAdminUser(user) || !hasAdminPermission(user, 'manage_audit')) {
+    return NextResponse.json({ error: 'Admin audit/database permission required' }, { status: 403 });
   }
 
   try {

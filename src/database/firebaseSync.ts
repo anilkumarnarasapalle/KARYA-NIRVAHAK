@@ -32,11 +32,13 @@ export const SYNC_TABLES = [
   'audit_logs',
   'otp_verifications',
   'feedbacks',
+  'platform_settings',
 ] as const;
 
 export type SyncTableName = (typeof SYNC_TABLES)[number];
 
 const JSON_COLUMNS: Partial<Record<SyncTableName, string[]>> = {
+  users: ['admin_permissions'],
   shops: ['gallery_images', 'service_types'],
   products: [
     'images',
