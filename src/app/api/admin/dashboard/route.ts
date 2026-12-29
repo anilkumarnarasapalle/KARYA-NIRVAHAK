@@ -60,7 +60,7 @@ export async function GET() {
     )
     .all() as Array<Record<string, unknown>>;
 
-  const users = rawUsers.map((u) => ({
+  const users: Array<Record<string, unknown>> = rawUsers.map((u) => ({
     ...u,
     is_sub_admin: Boolean(u.is_sub_admin),
     admin_permissions: safeJsonParse<string[]>(String(u.admin_permissions || '[]'), []),
