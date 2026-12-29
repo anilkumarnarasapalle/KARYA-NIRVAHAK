@@ -207,7 +207,7 @@ export async function queryEqualsRest(
   fieldPath: string,
   value: string,
   limitCount = 5,
-  timeoutMs = 3500
+  timeoutMs = 8000
 ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
   if (isCoolingDown()) return [];
   const url = `${docsBaseUrl()}:runQuery${keyParam()}`;

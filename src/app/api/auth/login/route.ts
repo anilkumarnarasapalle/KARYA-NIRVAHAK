@@ -39,18 +39,13 @@ export async function POST(req: NextRequest) {
 
     const db = getDb();
     const normalizedPhone = !identifier.includes('@') ? normalizeOtpPhone(identifier) : '';
+
+    // Always hydrate latest user record from Cloud Firestore first (skips safely if offline or unpushed local outbox exists)
+    await syncUserFromFirestoreByIdentifier(identifier, normalizedPhone);
+
     let row = db
       .prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR phone = ? LIMIT 1')
       .get(identifier, identifier, normalizedPhone || identifier) as Record<string, unknown> | undefined;
-
-    if (!row) {
-      const foundRemote = await syncUserFromFirestoreByIdentifier(identifier, normalizedPhone);
-      if (foundRemote) {
-        row = db
-          .prepare('SELECT * FROM users WHERE lower(email) = ? OR phone = ? OR phone = ? LIMIT 1')
-          .get(identifier, identifier, normalizedPhone || identifier) as Record<string, unknown> | undefined;
-      }
-    }
 
     if (!row) {
       const vaultAcc = await findAccountInVault(identifier, normalizedPhone);
@@ -95,7 +90,7 @@ export async function POST(req: NextRequest) {
       passwordHash: String(row.password_hash),
     });
     logAudit(user.id, user.role, 'USER_LOGIN', 'user', user.id, 'Signed in via password');
-    void flushFirestoreOutbox();
+    await flushFirestoreOutbox();
 
     const res = NextResponse.json({ user });
     res.cookies.set(SESSION_COOKIE_NAME, token, {

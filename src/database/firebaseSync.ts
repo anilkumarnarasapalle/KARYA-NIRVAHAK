@@ -126,6 +126,14 @@ function upsertSqliteQuiet(table: SyncTableName, docData: Record<string, unknown
       db.prepare(
         "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '1')"
       ).run();
+      if (table === 'users' && typeof clean.email === 'string' && clean.email && clean.id) {
+        const conflict = db
+          .prepare('SELECT id FROM users WHERE lower(email) = lower(?) AND id != ?')
+          .get(clean.email, String(clean.id)) as { id: string } | undefined;
+        if (conflict) {
+          db.prepare('DELETE FROM users WHERE id = ?').run(conflict.id);
+        }
+      }
       const placeholders = cols.map(() => '?').join(', ');
       db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`).run(
         ...cols.map((c) => clean[c])
@@ -223,9 +231,17 @@ export async function syncUserFromFirestoreByIdentifier(
   normalizedPhone?: string
 ): Promise<boolean> {
   try {
+    const db = getDb();
+    const pendingUsers = (
+      db.prepare("SELECT COUNT(*) AS c FROM _firestore_outbox WHERE table_name = 'users'").get() as {
+        c: number;
+      }
+    ).c;
+    if (pendingUsers > 0) return false;
+
     const clean = identifier.trim().toLowerCase();
     if (clean.includes('@')) {
-      const matches = await queryEqualsRest('users', 'email', clean, 2, 3000);
+      const matches = await queryEqualsRest('users', 'email', clean, 2, 8000);
       if (matches.length > 0) {
         upsertSqliteQuiet('users', { id: matches[0].id, ...matches[0].data });
         return true;
@@ -237,7 +253,7 @@ export async function syncUserFromFirestoreByIdentifier(
       new Set([normalizedPhone || clean, clean, clean.replace(/\D/g, '')].filter(Boolean))
     );
     for (const phoneVal of candidates) {
-      const matches = await queryEqualsRest('users', 'phone', phoneVal, 2, 3000);
+      const matches = await queryEqualsRest('users', 'phone', phoneVal, 2, 8000);
       if (matches.length > 0) {
         upsertSqliteQuiet('users', { id: matches[0].id, ...matches[0].data });
         return true;
@@ -614,12 +630,12 @@ export async function ensureFirestoreBootstrapped(
 
   global.__firestoreBootstrapPromise = (async () => {
     try {
-      const metaSnap = await getDocRest('_metadata', 'bootstrap', 3000);
+      const metaSnap = await getDocRest('_metadata', 'bootstrap', 8000);
       if (!metaSnap.exists) {
         await pushAllTablesToFirestore();
       } else {
         for (const coreTable of ['categories'] as const) {
-          const docs = await listCollectionRest(coreTable, 1, 2500);
+          const docs = await listCollectionRest(coreTable, 1, 7000);
           if (docs.length === 0) {
             await pushSingleTableToFirestore(coreTable);
           }
