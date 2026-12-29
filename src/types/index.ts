@@ -398,6 +398,7 @@ export interface PlatformFeedback {
 export interface UserLocation {
   city: string;
   area: string;
+  mandal?: string;
   district?: string;
   state?: string;
   pincode: string;

@@ -15,7 +15,6 @@ import {
   Globe,
   Heart,
   Mail,
-  MapPin,
   MessageSquare,
   Moon,
   Package,
@@ -32,9 +31,9 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
 import { ImageUploader } from '@/components/ImageUploader';
+import { LocationPickerInput } from '@/components/LocationPickerInput';
 import { LANGUAGES } from '@/i18n/translations';
-import { PRESET_LOCATIONS } from '@/services/location';
-import { LanguageCode, Order, ThemeMode } from '@/types';
+import { LanguageCode, Order, ThemeMode, UserLocation } from '@/types';
 
 interface ComplaintItem {
   id: string;
@@ -76,7 +75,7 @@ export default function SettingsPage() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [selectedLocLabel, setSelectedLocLabel] = useState(location.label);
+  const [selectedLoc, setSelectedLoc] = useState<UserLocation>(location);
   const [notifOrders, setNotifOrders] = useState(true);
   const [notifChat, setNotifChat] = useState(true);
   const [notifEmail, setNotifEmail] = useState(true);
@@ -159,8 +158,8 @@ export default function SettingsPage() {
       setNotifSms(user.smsNotifications !== false);
       void loadComplaintsAndOrders();
     }
-    setSelectedLocLabel(location.label);
-  }, [user, location.label, loadComplaintsAndOrders]);
+    setSelectedLoc(location);
+  }, [user, location, loadComplaintsAndOrders]);
 
   const sendTestAlert = async () => {
     setSendingTest(true);
@@ -186,7 +185,7 @@ export default function SettingsPage() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const matchedLoc = PRESET_LOCATIONS.find((l) => l.label === selectedLocLabel) || location;
+    const matchedLoc = selectedLoc || location;
     setLocation(matchedLoc);
 
     if (!user) {
@@ -660,22 +659,11 @@ export default function SettingsPage() {
         )}
 
         <div className="grid sm:grid-cols-2 gap-4 text-sm">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              <MapPin className="w-3.5 h-3.5 inline mr-1 text-blue-600" /> Default City / Area
-            </label>
-            <select
-              value={selectedLocLabel}
-              onChange={(e) => setSelectedLocLabel(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
-            >
-              {PRESET_LOCATIONS.map((loc) => (
-                <option key={loc.label} value={loc.label}>
-                  {loc.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <LocationPickerInput
+            value={selectedLoc}
+            onChange={setSelectedLoc}
+            label="Default Village / City • Mandal • District • State • PIN"
+          />
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">Default Street Address</label>
             <input

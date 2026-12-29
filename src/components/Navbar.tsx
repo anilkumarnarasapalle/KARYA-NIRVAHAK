@@ -50,7 +50,7 @@ import {
 } from 'lucide-react';
 import { LANGUAGES } from '@/i18n/translations';
 import { PRESET_LOCATIONS, resolveLocationQuery, searchLocations, suggestNearestCity } from '@/services/location';
-import { LanguageCode } from '@/types';
+import { LanguageCode, UserLocation } from '@/types';
 import { formatINR } from '@/utils/format';
 import { useApp } from './AppProvider';
 
@@ -82,6 +82,8 @@ export function Navbar() {
   const [searchQ, setSearchQ] = useState('');
   const [showLocModal, setShowLocModal] = useState(false);
   const [locInput, setLocInput] = useState('');
+  const [remoteLocMatches, setRemoteLocMatches] = useState<UserLocation[] | null>(null);
+  const [searchingLoc, setSearchingLoc] = useState(false);
   const [showNotifs, setShowNotifs] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -119,11 +121,67 @@ export function Navbar() {
     router.push(`/explore?q=${encodeURIComponent(searchQ.trim())}`);
   };
 
-  const handleLocationSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    const q = locInput.trim();
+    if (!showLocModal || q.length < 3) {
+      setRemoteLocMatches(null);
+      setSearchingLoc(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingLoc(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/locations?q=${encodeURIComponent(q)}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (!cancelled && Array.isArray(d.locations)) {
+          setRemoteLocMatches(d.locations);
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (!cancelled) setSearchingLoc(false);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [locInput, showLocModal]);
+
+  const handleLocationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const q = locInput.trim();
+    if (remoteLocMatches && remoteLocMatches.length > 0) {
+      const picked = remoteLocMatches[0];
+      setLocation(picked);
+      setShowLocModal(false);
+      setLocInput('');
+      toast(`Location updated to ${picked.label}`, 'success');
+      return;
+    }
+    if (q.length >= 3) {
+      try {
+        const res = await fetch(`/api/locations?q=${encodeURIComponent(q)}`, { cache: 'no-store' });
+        if (res.ok) {
+          const d = await res.json();
+          if (Array.isArray(d.locations) && d.locations.length > 0) {
+            const picked = d.locations[0] as UserLocation;
+            setLocation(picked);
+            setShowLocModal(false);
+            setLocInput('');
+            toast(`Location updated to ${picked.label}`, 'success');
+            return;
+          }
+        }
+      } catch {
+        // fallback below
+      }
+    }
     const resolved = resolveLocationQuery(locInput);
     if (!resolved) {
-      toast('Please select a valid 6-digit PIN code or city (e.g., 517501, Tirupati, Bengaluru).', 'error');
+      toast('Please enter a valid 6-digit Indian PIN code or village, mandal, city, district, or state.', 'error');
       return;
     }
     setLocation(resolved);
@@ -140,7 +198,24 @@ export function Navbar() {
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
+        try {
+          const res = await fetch(
+            `/api/locations?lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`,
+            { cache: 'no-store' }
+          );
+          if (res.ok) {
+            const d = await res.json();
+            if (d.location) {
+              setLocation(d.location);
+              setShowLocModal(false);
+              toast(`Detected: ${d.location.city}, ${d.location.mandal || ''} (${d.location.pincode})`, 'success');
+              return;
+            }
+          }
+        } catch {
+          // ignore
+        }
         const nearest = suggestNearestCity(pos.coords.latitude, pos.coords.longitude);
         setLocation({
           ...nearest,
@@ -820,12 +895,12 @@ export function Navbar() {
               <Navigation className="w-4 h-4" /> Detect My Current Location (GPS)
             </button>
 
-            <form onSubmit={handleLocationSubmit} className="flex gap-2 mb-4">
+            <form onSubmit={(e) => void handleLocationSubmit(e)} className="flex gap-2 mb-4">
               <input
                 type="text"
                 value={locInput}
                 onChange={(e) => setLocInput(e.target.value)}
-                placeholder="Search City, District, State or PIN (e.g. 517501)..."
+                placeholder="Search any PIN, Village, Mandal, City, District, State..."
                 className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-blue-500"
               />
               <button type="submit" className="px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-semibold cursor-pointer">
@@ -833,19 +908,32 @@ export function Navbar() {
               </button>
             </form>
 
-            <div className="text-xs font-bold text-slate-500 uppercase mb-2">
-              {locInput.trim() ? 'Matching Cities • Districts • States • PINs' : 'Cities & Event Hubs'}
+            <div className="text-xs font-bold text-slate-500 uppercase mb-2 flex items-center justify-between">
+              <span>
+                {locInput.trim()
+                  ? 'All-India Villages • Mandals • Districts • States • PINs'
+                  : 'Indian Cities, Mandals & Hubs'}
+              </span>
+              {searchingLoc && <span className="text-blue-600 lowercase font-semibold">searching...</span>}
             </div>
             <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto">
-              {(locInput.trim() ? searchLocations(locInput) : PRESET_LOCATIONS).map((loc) => (
+              {(locInput.trim()
+                ? remoteLocMatches !== null && locInput.trim().length >= 3
+                  ? remoteLocMatches
+                  : searchLocations(locInput)
+                : PRESET_LOCATIONS
+              ).map((loc) => (
                 <button
-                  key={`${loc.label}_${loc.area}`}
+                  key={`${loc.label}_${loc.mandal || ''}_${loc.area}_${loc.pincode}`}
                   type="button"
                   onClick={() => {
                     setLocation(loc);
                     setShowLocModal(false);
                     setLocInput('');
-                    toast(`Location set to ${loc.city}${loc.district ? `, ${loc.district} Dist` : ''} (${loc.pincode})`, 'success');
+                    toast(
+                      `Location set to ${loc.city}${loc.mandal ? `, ${loc.mandal} Mandal` : ''}${loc.district ? `, ${loc.district} Dist` : ''} (${loc.pincode})`,
+                      'success'
+                    );
                   }}
                   className={`flex items-center justify-between px-3 py-2 rounded-xl text-left text-xs border transition cursor-pointer ${
                     location.label === loc.label
@@ -853,13 +941,15 @@ export function Navbar() {
                       : 'hover:bg-slate-50 border-slate-100 text-slate-700'
                   }`}
                 >
-                  <div>
-                    <div className="font-semibold">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">
                       <MapPin className="w-3.5 h-3.5 inline mr-1.5 text-blue-600" />
                       {loc.city} <span className="text-slate-400 font-normal">({loc.area})</span>
                     </div>
-                    <div className="text-[10px] text-slate-500 pl-5">
-                      {loc.district ? `${loc.district} District` : ''}{loc.state ? `, ${loc.state}` : ''}
+                    <div className="text-[10px] text-slate-500 pl-5 truncate">
+                      {loc.mandal ? `${loc.mandal} Mandal` : ''}
+                      {loc.district ? `${loc.mandal ? ' • ' : ''}${loc.district} District` : ''}
+                      {loc.state ? `, ${loc.state}` : ''}
                     </div>
                   </div>
                   <span className="text-slate-400 font-semibold shrink-0">{loc.pincode}</span>

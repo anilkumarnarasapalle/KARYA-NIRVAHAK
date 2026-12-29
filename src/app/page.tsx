@@ -172,10 +172,10 @@ export default function HomePage() {
               delivery to return.
             </p>
 
-            {/* Search Bar 1: Search by City -> District -> State -> PIN Code or Auto-Suggest Nearest City */}
+            {/* Search Bar 1: Search by Any Indian PIN Code, Village, Mandal, District or State */}
             <div className="space-y-1.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-blue-100">
-                1. Find Shops by City, District, State or PIN Code (or use Near Me)
+                1. Find Shops by Any Indian PIN Code, Village, Mandal, District or State (or Near Me)
               </div>
               <LocationSearchBar variant="hero" navigateToShops={false} />
             </div>

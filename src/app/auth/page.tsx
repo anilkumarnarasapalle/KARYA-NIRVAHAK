@@ -8,7 +8,6 @@ import {
   EyeOff,
   Lock,
   Mail,
-  MapPin,
   Phone,
   Shield,
   Sparkles,
@@ -16,6 +15,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
+import { LocationPickerInput } from '@/components/LocationPickerInput';
 import { PRESET_LOCATIONS } from '@/services/location';
 
 export default function AuthPage() {
@@ -321,25 +321,11 @@ export default function AuthPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  <MapPin className="w-3.5 h-3.5 inline mr-1 text-blue-600" /> City / Area Location
-                </label>
-                <select
-                  value={selectedLoc.label}
-                  onChange={(e) => {
-                    const found = PRESET_LOCATIONS.find((l) => l.label === e.target.value);
-                    if (found) setSelectedLoc(found);
-                  }}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:outline-none bg-white"
-                >
-                  {PRESET_LOCATIONS.map((loc) => (
-                    <option key={loc.label} value={loc.label}>
-                      {loc.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <LocationPickerInput
+                value={selectedLoc}
+                onChange={setSelectedLoc}
+                label="Village / City • Mandal • District • State • PIN Code"
+              />
             </>
           )}
 

@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
 import { ImageUploader } from '@/components/ImageUploader';
+import { LocationPickerInput } from '@/components/LocationPickerInput';
 import { LANGUAGES } from '@/i18n/translations';
 import {
   Category,
@@ -120,7 +121,11 @@ export default function VendorDashboardPage() {
   const [regBankIfsc, setRegBankIfsc] = useState('');
   const [regUpi, setRegUpi] = useState('');
 
-  // Editable shop bank/service settings
+  // Editable shop bank/service & location settings
+  const [editAddress, setEditAddress] = useState('');
+  const [editArea, setEditArea] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editPin, setEditPin] = useState('');
   const [editBankAccName, setEditBankAccName] = useState('');
   const [editBankName, setEditBankName] = useState('');
   const [editBankAccNum, setEditBankAccNum] = useState('');
@@ -202,6 +207,10 @@ export default function VendorDashboardPage() {
           setEditBankAccNum(d.shop.bankAccountNumber || '');
           setEditBankIfsc(d.shop.bankIfsc || '');
           setEditUpi(d.shop.upiId || '');
+          setEditAddress(d.shop.address || '');
+          setEditArea(d.shop.area || '');
+          setEditCity(d.shop.city || '');
+          setEditPin(d.shop.pincode || '');
           setEditLat(String(d.shop.lat || '13.6288'));
           setEditLng(String(d.shop.lng || '79.4192'));
         }
@@ -808,6 +817,30 @@ export default function VendorDashboardPage() {
               <label className="block text-xs font-bold mb-1">Shop Address *</label>
               <input required value={regAddress} onChange={(e) => setRegAddress(e.target.value)} placeholder="Plot/Shop No, Street" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             </div>
+
+            <LocationPickerInput
+              compact
+              label="Search Any Indian PIN, Village, Mandal, District or State to Auto-Fill"
+              value={{
+                city: regCity || 'Tirupati',
+                area: regArea || '',
+                pincode: regPin || '517501',
+                lat: Number(regLat) || 13.6288,
+                lng: Number(regLng) || 79.4192,
+                label: `${regCity || 'Tirupati'} (${regPin || '517501'})`,
+              }}
+              onChange={(loc) => {
+                setRegCity(loc.city);
+                setRegArea(
+                  [loc.area, loc.mandal ? `${loc.mandal} Mandal` : '', loc.district ? `${loc.district} Dist` : '', loc.state]
+                    .filter(Boolean)
+                    .join(', ')
+                );
+                setRegPin(loc.pincode);
+                setRegLat(String(loc.lat));
+                setRegLng(String(loc.lng));
+              }}
+            />
 
             <div className="grid sm:grid-cols-3 gap-3">
               <div>
@@ -2010,7 +2043,36 @@ export default function VendorDashboardPage() {
                 <input value={editBankIfsc} onChange={(e) => setEditBankIfsc(e.target.value.toUpperCase())} placeholder="IFSC Code" className="px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <input value={editUpi} onChange={(e) => setEditUpi(e.target.value)} placeholder="UPI ID" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-              <div className="pt-2 space-y-1.5">
+              <div className="pt-2 space-y-2.5 border-t border-slate-100">
+                <LocationPickerInput
+                  compact
+                  label="Update Shop Place (Any Indian Village • Mandal • District • State • PIN Code)"
+                  value={{
+                    city: editCity || shop.city,
+                    area: editArea || shop.area,
+                    pincode: editPin || shop.pincode,
+                    lat: Number(editLat) || shop.lat,
+                    lng: Number(editLng) || shop.lng,
+                    label: `${editCity || shop.city} (${editPin || shop.pincode})`,
+                  }}
+                  onChange={(loc) => {
+                    setEditCity(loc.city);
+                    setEditArea(
+                      [loc.area, loc.mandal ? `${loc.mandal} Mandal` : '', loc.district ? `${loc.district} Dist` : '', loc.state]
+                        .filter(Boolean)
+                        .join(', ')
+                    );
+                    setEditPin(loc.pincode);
+                    setEditLat(String(loc.lat));
+                    setEditLng(String(loc.lng));
+                  }}
+                />
+                <div className="grid sm:grid-cols-3 gap-2">
+                  <input value={editAddress} onChange={(e) => setEditAddress(e.target.value)} placeholder="Street Address" className="px-3 py-2 rounded-xl border border-slate-200" />
+                  <input value={editCity} onChange={(e) => setEditCity(e.target.value)} placeholder="Village / Town / City" className="px-3 py-2 rounded-xl border border-slate-200" />
+                  <input value={editPin} onChange={(e) => setEditPin(e.target.value)} placeholder="PIN Code" className="px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                </div>
+                <input value={editArea} onChange={(e) => setEditArea(e.target.value)} placeholder="Area • Mandal • District • State" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-800">Shop GPS Coordinates (Google Maps / Mappls)</span>
                   <button
@@ -2042,6 +2104,10 @@ export default function VendorDashboardPage() {
                     body: JSON.stringify({
                       serviceTypes: editServices,
                       cateringDietType: editDiet,
+                      address: editAddress || shop.address,
+                      area: editArea || shop.area,
+                      city: editCity || shop.city,
+                      pincode: editPin || shop.pincode,
                       bankAccountName: editBankAccName,
                       bankName: editBankName,
                       bankAccountNumber: editBankAccNum,

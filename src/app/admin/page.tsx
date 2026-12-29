@@ -41,6 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
+import { LocationPickerInput } from '@/components/LocationPickerInput';
 import { LANGUAGES } from '@/i18n/translations';
 import {
   ALL_ADMIN_PERMISSIONS,
@@ -50,7 +51,6 @@ import {
   isMainAdminUser,
   PERMISSION_PRESETS,
 } from '@/services/adminPermissions';
-import { PRESET_LOCATIONS } from '@/services/location';
 import {
   AdminPermission,
   Category,
@@ -60,6 +60,7 @@ import {
   PlatformSettings,
   Product,
   Shop,
+  UserLocation,
 } from '@/types';
 import { formatINR } from '@/utils/format';
 
@@ -221,7 +222,7 @@ export default function AdminDashboardPage() {
   const [myAdminPhone, setMyAdminPhone] = useState('');
   const [myAdminEmail, setMyAdminEmail] = useState('');
   const [myAdminAddress, setMyAdminAddress] = useState('');
-  const [myAdminLocLabel, setMyAdminLocLabel] = useState(location.label);
+  const [myAdminLoc, setMyAdminLoc] = useState<UserLocation>(location);
   const [myCurrPass, setMyCurrPass] = useState('');
   const [myNewPass, setMyNewPass] = useState('');
   const [myConfirmPass, setMyConfirmPass] = useState('');
@@ -250,9 +251,9 @@ export default function AdminDashboardPage() {
       setMyAdminPhone(user.phone);
       setMyAdminEmail(user.email);
       setMyAdminAddress(user.address || '');
-      setMyAdminLocLabel(location.label);
+      setMyAdminLoc(location);
     }
-  }, [user, location.label]);
+  }, [user, location]);
 
   const loadFirebaseStatus = useCallback(async () => {
     try {
@@ -580,7 +581,7 @@ export default function AdminDashboardPage() {
         return;
       }
     }
-    const matchedLoc = PRESET_LOCATIONS.find((l) => l.label === myAdminLocLabel) || location;
+    const matchedLoc = myAdminLoc || location;
     setLocation(matchedLoc);
     setSavingMyProfile(true);
     try {
@@ -2433,20 +2434,12 @@ export default function AdminDashboardPage() {
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 disabled:bg-slate-100"
                     />
                   </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Base City / Area</label>
-                    <select
-                      value={myAdminLocLabel}
-                      onChange={(e) => setMyAdminLocLabel(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
-                    >
-                      {PRESET_LOCATIONS.map((loc) => (
-                        <option key={loc.label} value={loc.label}>
-                          {loc.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <LocationPickerInput
+                    compact
+                    value={myAdminLoc}
+                    onChange={setMyAdminLoc}
+                    label="Base Place (Village/City • Mandal • District • State • PIN)"
+                  />
                 </div>
 
                 <div>

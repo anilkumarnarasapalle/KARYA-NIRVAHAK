@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '@/components/AppProvider';
+import { LocationPickerInput } from '@/components/LocationPickerInput';
 import { COD_HANDLING_FEE, calculateRentalBreakdown, calculateStudioPackagePrice, getCateringRateForGuests } from '@/services/pricing';
 import { CartItem } from '@/types';
 import { getDeliveryVerificationPin } from '@/utils/delivery';
@@ -436,6 +437,29 @@ export default function CheckoutPage() {
               className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
             />
           </div>
+          <LocationPickerInput
+            compact
+            label="Quick Fill Any Indian PIN / Village / Mandal / District / State"
+            value={{
+              city: deliveryCity || location.city,
+              area: location.area,
+              mandal: location.mandal,
+              district: location.district,
+              state: location.state,
+              pincode: deliveryPincode || location.pincode,
+              lat: location.lat,
+              lng: location.lng,
+              label: `${deliveryCity || location.city} (${deliveryPincode || location.pincode})`,
+            }}
+            onChange={(loc) => {
+              setDeliveryCity(
+                [loc.city, loc.mandal ? `${loc.mandal} Mandal` : '', loc.district, loc.state]
+                  .filter(Boolean)
+                  .join(', ')
+              );
+              setDeliveryPincode(loc.pincode);
+            }}
+          />
           <div className="grid sm:grid-cols-2 gap-3 text-sm">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">City *</label>
