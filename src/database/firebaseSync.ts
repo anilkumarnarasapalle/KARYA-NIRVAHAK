@@ -320,7 +320,7 @@ export async function flushFirestoreOutbox(): Promise<{ flushed: number }> {
       }
 
       if (ops.length > 0) {
-        await commitBatchRest(ops, 4000);
+        await commitBatchRest(ops, 10000);
       }
 
       db.prepare('DELETE FROM _firestore_outbox WHERE seq <= ?').run(maxSeq);
@@ -336,7 +336,7 @@ export async function flushFirestoreOutbox(): Promise<{ flushed: number }> {
   try {
     await Promise.race([
       global.__firestoreFlushPromise,
-      new Promise<void>((resolve) => setTimeout(resolve, 3500)),
+      new Promise<void>((resolve) => setTimeout(resolve, 12000)),
     ]);
   } finally {
     global.__firestoreFlushPromise = undefined;
@@ -399,21 +399,117 @@ export async function pushAllTablesToFirestore(): Promise<Record<string, number>
   return counts;
 }
 
+function applyFirestoreCollectionToSqlite(
+  db: ReturnType<typeof getDb>,
+  table: SyncTableName,
+  docs: Array<{ id: string; data: Record<string, unknown> }>,
+  mirrorDeletes: boolean
+) {
+  const colInfos = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  const validCols = new Set(colInfos.map((c) => c.name));
+  const remoteIds = new Set<string>();
+
+  for (const d of docs) {
+    if (isDemoDocId(table, d.id)) continue;
+    remoteIds.add(d.id);
+    const clean = deserializeDocForSqlite(table, { id: d.id, ...d.data }, validCols);
+    const cols = Object.keys(clean);
+    if (cols.length === 0) continue;
+
+    // Remap legacy local user rows sharing the same unique email before replacing
+    if (table === 'users' && typeof clean.email === 'string' && clean.email) {
+      const conflict = db
+        .prepare('SELECT id FROM users WHERE lower(email) = lower(?) AND id != ?')
+        .get(clean.email, d.id) as { id: string } | undefined;
+      if (conflict) {
+        db.prepare('DELETE FROM users WHERE id = ?').run(conflict.id);
+      }
+    }
+
+    const placeholders = cols.map(() => '?').join(', ');
+    const sql = `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`;
+    db.prepare(sql).run(...cols.map((c) => clean[c]));
+  }
+
+  if (mirrorDeletes) {
+    const localIds = db.prepare(`SELECT id FROM ${table}`).all() as Array<{ id: string }>;
+    const delStmt = db.prepare(`DELETE FROM ${table} WHERE id = ?`);
+    for (const row of localIds) {
+      if (!remoteIds.has(row.id)) {
+        delStmt.run(row.id);
+      }
+    }
+  }
+}
+
+/**
+ * Syncs a single collection 1:1 from Cloud Firestore into SQLite (when outbox for that table is empty).
+ */
+export async function syncCollectionFromFirestore(
+  table: SyncTableName,
+  mirrorDeletes = true
+): Promise<boolean> {
+  try {
+    const db = getDb();
+    const pending = (
+      db.prepare('SELECT COUNT(*) AS c FROM _firestore_outbox WHERE table_name = ?').get(table) as {
+        c: number;
+      }
+    ).c;
+    if (pending > 0) {
+      await flushFirestoreOutbox();
+      const stillPending = (
+        db.prepare('SELECT COUNT(*) AS c FROM _firestore_outbox WHERE table_name = ?').get(table) as {
+          c: number;
+        }
+      ).c;
+      if (stillPending > 0) return false;
+    }
+
+    const docs = await listCollectionRest(table, 300, 10000);
+    db.pragma('foreign_keys = OFF');
+    try {
+      const tx = db.transaction(() => {
+        db.prepare(
+          "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '1')"
+        ).run();
+        applyFirestoreCollectionToSqlite(db, table, docs, mirrorDeletes);
+        db.prepare(
+          "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '0')"
+        ).run();
+      });
+      tx();
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Hydrates SQLite tables from Cloud Firestore without re-queuing outbox triggers.
  */
-export async function hydrateFromFirestore(): Promise<Record<string, number>> {
+export async function hydrateFromFirestore(mirrorDeletes = true): Promise<Record<string, number>> {
   const db = getDb();
-  const snapshots: Array<{ table: SyncTableName; docs: Array<{ id: string; data: Record<string, unknown> }> }> = [];
+  const snapshots: Array<{
+    table: SyncTableName;
+    ok: boolean;
+    docs: Array<{ id: string; data: Record<string, unknown> }>;
+  }> = [];
 
-  // Fetch in bounded batches of 6 so Vercel lambdas don't hit 22x parallel bursts or abort cleanly fetched tables
-  for (let i = 0; i < SYNC_TABLES.length; i += 6) {
-    const batch = SYNC_TABLES.slice(i, i + 6);
+  for (let i = 0; i < SYNC_TABLES.length; i += 5) {
+    const batch = SYNC_TABLES.slice(i, i + 5);
     const batchRes = await Promise.all(
-      batch.map(async (table) => ({
-        table,
-        docs: await listCollectionRest(table, 300, 5000).catch(() => []),
-      }))
+      batch.map(async (table) => {
+        try {
+          const docs = await listCollectionRest(table, 300, 10000);
+          return { table, ok: true, docs };
+        } catch {
+          return { table, ok: false, docs: [] };
+        }
+      })
     );
     snapshots.push(...batchRes);
   }
@@ -427,22 +523,10 @@ export async function hydrateFromFirestore(): Promise<Record<string, number>> {
         "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '1')"
       ).run();
 
-      for (const { table, docs } of snapshots) {
+      for (const { table, ok, docs } of snapshots) {
+        if (!ok) continue;
         counts[table] = docs.length;
-        if (docs.length === 0) continue;
-
-        const colInfos = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-        const validCols = new Set(colInfos.map((c) => c.name));
-
-        for (const d of docs) {
-          if (isDemoDocId(table, d.id)) continue;
-          const clean = deserializeDocForSqlite(table, { id: d.id, ...d.data }, validCols);
-          const cols = Object.keys(clean);
-          if (cols.length === 0) continue;
-          const placeholders = cols.map(() => '?').join(', ');
-          const sql = `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`;
-          db.prepare(sql).run(...cols.map((c) => clean[c]));
-        }
+        applyFirestoreCollectionToSqlite(db, table, docs, mirrorDeletes);
       }
 
       db.prepare('DELETE FROM _firestore_outbox').run();
@@ -473,11 +557,14 @@ export async function syncLatestFromFirestoreIfNeeded(maxAgeMs = 5000): Promise<
     ).c;
     if (pending > 0) {
       await flushFirestoreOutbox();
-      return;
+      const stillPending = (
+        db.prepare('SELECT COUNT(*) AS c FROM _firestore_outbox').get() as { c: number }
+      ).c;
+      if (stillPending > 0) return;
     }
     const lastPull = global.__firestoreLastPullMs || 0;
     if (maxAgeMs > 0 && Date.now() - lastPull < maxAgeMs) return;
-    await hydrateFromFirestore();
+    await hydrateFromFirestore(true);
   } catch {
     // Offline/non-fatal: keep serving SQLite state
   }

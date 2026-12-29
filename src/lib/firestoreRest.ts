@@ -1,4 +1,11 @@
+import dns from 'dns';
 import { firebaseConfig } from '@/lib/firebase';
+
+try {
+  dns.setDefaultResultOrder?.('ipv4first');
+} catch {
+  // Ignore in non-Node runtimes
+}
 
 function getProjectId() {
   return process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || firebaseConfig.projectId || 'karya-nirvahak';
@@ -104,7 +111,7 @@ function markRateLimitedIf429(status: number) {
 async function fetchWithTimeout(
   url: string,
   init: RequestInit = {},
-  timeoutMs = 3500
+  timeoutMs = 10000
 ): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -123,7 +130,7 @@ function keyParam(): string {
 export async function getDocRest(
   collectionName: string,
   docId: string,
-  timeoutMs = 3500
+  timeoutMs = 9000
 ): Promise<{ exists: boolean; data: Record<string, unknown> | null }> {
   if (isCoolingDown()) {
     throw new Error('Firestore cooldown active (429)');
@@ -143,7 +150,7 @@ export async function setDocRest(
   collectionName: string,
   docId: string,
   data: Record<string, unknown>,
-  timeoutMs = 3500
+  timeoutMs = 9000
 ): Promise<boolean> {
   if (isCoolingDown()) return false;
   const url = `${docsBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}${keyParam()}`;
@@ -163,7 +170,7 @@ export async function setDocRest(
 export async function deleteDocRest(
   collectionName: string,
   docId: string,
-  timeoutMs = 3500
+  timeoutMs = 9000
 ): Promise<boolean> {
   if (isCoolingDown()) return false;
   const url = `${docsBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}${keyParam()}`;
@@ -175,7 +182,7 @@ export async function deleteDocRest(
 export async function listCollectionRest(
   collectionName: string,
   pageSize = 300,
-  timeoutMs = 4500
+  timeoutMs = 10000
 ): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
   if (isCoolingDown()) return [];
   const sep = getApiKey() ? '&' : '?';
@@ -247,7 +254,7 @@ export interface BatchWriteOp {
 
 export async function commitBatchRest(
   ops: BatchWriteOp[],
-  timeoutMs = 4500
+  timeoutMs = 10000
 ): Promise<boolean> {
   if (ops.length === 0 || isCoolingDown()) return true;
   const url = `${docsBaseUrl()}:commit${keyParam()}`;

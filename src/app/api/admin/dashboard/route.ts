@@ -3,6 +3,7 @@ import { getDb } from '@/database/db';
 import {
   deleteDocFromFirestoreNow,
   flushFirestoreOutbox,
+  syncCollectionFromFirestore,
   syncLatestFromFirestoreIfNeeded,
   syncRowToFirestoreNow,
   syncSingleDocFromFirestore,
@@ -54,8 +55,9 @@ export async function GET(req: NextRequest) {
   const sessionUser = await getCurrentUser();
   await Promise.all([
     syncLatestFromFirestoreIfNeeded(forceFresh ? 0 : 4000),
-    syncSingleDocFromFirestore('platform_settings', 'main', 3500),
-    ...(sessionUser ? [syncSingleDocFromFirestore('users', sessionUser.id, 3500)] : []),
+    syncCollectionFromFirestore('users', true),
+    syncSingleDocFromFirestore('platform_settings', 'main', 6000),
+    ...(sessionUser ? [syncSingleDocFromFirestore('users', sessionUser.id, 6000)] : []),
   ]);
   const user = await getCurrentUser();
   if (!isAdminUser(user) || !user) {
@@ -67,7 +69,7 @@ export async function GET(req: NextRequest) {
 
   const rawUsers = db
     .prepare(
-      `SELECT id, name, email, phone, role, city, area, pincode, status, is_sub_admin, admin_title, admin_permissions, created_at
+      `SELECT id, name, email, phone, role, address, city, area, pincode, status, is_sub_admin, admin_title, admin_permissions, created_at
        FROM users ORDER BY created_at DESC`
     )
     .all() as Array<Record<string, unknown>>;
@@ -557,6 +559,8 @@ export async function PATCH(req: NextRequest) {
         ? MAIN_ADMIN_EMAIL
         : rawEmail || `${nextPhone}@phone.karyanirvahak.in`;
     const nextCity = String(body.city ?? target.city).trim();
+    const nextAddress = String(body.address ?? target.address ?? '').trim();
+    const nextPincode = String(body.pincode ?? target.pincode ?? '517501').trim();
     const nextStatus = ['active', 'flagged', 'suspended'].includes(String(body.status))
       ? String(body.status)
       : String(target.status);
@@ -582,8 +586,8 @@ export async function PATCH(req: NextRequest) {
     }
 
     db.prepare(
-      `UPDATE users SET name = ?, email = ?, phone = ?, city = ?, role = ?, status = ? WHERE id = ?`
-    ).run(nextName, nextEmail, nextPhone, nextCity, nextRole, nextStatus, targetUserId);
+      `UPDATE users SET name = ?, email = ?, phone = ?, address = ?, city = ?, pincode = ?, role = ?, status = ? WHERE id = ?`
+    ).run(nextName, nextEmail, nextPhone, nextAddress, nextCity, nextPincode, nextRole, nextStatus, targetUserId);
 
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) as Record<string, unknown>;
     await syncRowToFirestoreNow('users', targetUserId, updated);

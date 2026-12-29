@@ -125,6 +125,7 @@ interface RawUserRecord {
   email: string;
   phone: string;
   role: string;
+  address?: string;
   city: string;
   area?: string;
   pincode?: string;
@@ -227,6 +228,8 @@ export default function AdminDashboardPage() {
   const [editUserPhone, setEditUserPhone] = useState('');
   const [editUserEmail, setEditUserEmail] = useState('');
   const [editUserCity, setEditUserCity] = useState('');
+  const [editUserPincode, setEditUserPincode] = useState('');
+  const [editUserAddress, setEditUserAddress] = useState('');
   const [editUserRole, setEditUserRole] = useState<'customer' | 'vendor'>('customer');
   const [editUserStatus, setEditUserStatus] = useState<'active' | 'flagged' | 'suspended'>('active');
 
@@ -1514,10 +1517,26 @@ export default function AdminDashboardPage() {
                       />
                     </div>
                     <div>
-                      <label className="block font-bold mb-1">City</label>
+                      <label className="block font-bold mb-1">City / Village</label>
                       <input
                         value={editUserCity}
                         onChange={(e) => setEditUserCity(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">PIN Code</label>
+                      <input
+                        value={editUserPincode}
+                        onChange={(e) => setEditUserPincode(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Address</label>
+                      <input
+                        value={editUserAddress}
+                        onChange={(e) => setEditUserAddress(e.target.value)}
                         className="w-full px-3 py-2 rounded-xl border border-slate-200"
                       />
                     </div>
@@ -1561,6 +1580,8 @@ export default function AdminDashboardPage() {
                             phone: editUserPhone,
                             email: editUserEmail,
                             city: editUserCity,
+                            pincode: editUserPincode,
+                            address: editUserAddress,
                             role: editUserRole,
                             status: editUserStatus,
                           },
@@ -1605,7 +1626,14 @@ export default function AdminDashboardPage() {
                         <td className="p-4 capitalize font-semibold">
                           {u.is_sub_admin ? `Sub-Admin (${u.admin_title || 'Ops'})` : String(u.role)}
                         </td>
-                        <td className="p-4">{String(u.city)}</td>
+                        <td className="p-4">
+                          <div className="font-semibold text-slate-800">
+                            {String(u.city)}{u.pincode ? ` (${String(u.pincode)})` : ''}
+                          </div>
+                          {u.address && (
+                            <div className="text-[11px] text-slate-500 max-w-[200px] truncate">{String(u.address)}</div>
+                          )}
+                        </td>
                         <td className="p-4">
                           <span
                             className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
@@ -1628,6 +1656,8 @@ export default function AdminDashboardPage() {
                               setEditUserPhone(u.phone);
                               setEditUserEmail(u.email);
                               setEditUserCity(u.city);
+                              setEditUserPincode(u.pincode || '517501');
+                              setEditUserAddress(u.address || '');
                               setEditUserRole(u.role === 'vendor' ? 'vendor' : 'customer');
                               setEditUserStatus(
                                 (u.status as 'active' | 'flagged' | 'suspended') || 'active'
