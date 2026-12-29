@@ -5,6 +5,7 @@ import {
   flushFirestoreOutbox,
   syncLatestFromFirestoreIfNeeded,
   syncRowToFirestoreNow,
+  syncSingleDocFromFirestore,
 } from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import { syncFirebaseAuthRest } from '@/lib/firestoreRest';
@@ -14,7 +15,17 @@ import {
   isMainAdminUser,
   MAIN_ADMIN_EMAIL,
 } from '@/services/adminPermissions';
-import { getCurrentUser, hashPassword, isAdminUser, logAudit } from '@/services/auth';
+import {
+  ACCOUNT_VAULT_COOKIE,
+  appendAccountVaultCookie,
+  getCurrentUser,
+  hashPassword,
+  isAdminUser,
+  logAudit,
+  mapUserRow,
+  SESSION_COOKIE_NAME,
+  signSessionToken,
+} from '@/services/auth';
 import { dispatchUserNotification } from '@/services/notifications';
 import { isValidOtpEmail, isValidOtpPhone, normalizeOtpEmail, normalizeOtpPhone } from '@/services/otp';
 import { mapCategoryRow, mapOrderRow, mapProductRow, mapShopRow } from '@/services/mappers';
@@ -40,7 +51,12 @@ function sanitizePermissions(raw: unknown): AdminPermission[] {
 export async function GET(req: NextRequest) {
   ensureSeeded();
   const forceFresh = req.nextUrl.searchParams.get('fresh') === '1';
-  await syncLatestFromFirestoreIfNeeded(forceFresh ? 0 : 4000);
+  const sessionUser = await getCurrentUser();
+  await Promise.all([
+    syncLatestFromFirestoreIfNeeded(forceFresh ? 0 : 4000),
+    syncSingleDocFromFirestore('platform_settings', 'main', 3500),
+    ...(sessionUser ? [syncSingleDocFromFirestore('users', sessionUser.id, 3500)] : []),
+  ]);
   const user = await getCurrentUser();
   if (!isAdminUser(user) || !user) {
     return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
@@ -573,7 +589,35 @@ export async function PATCH(req: NextRequest) {
     await syncRowToFirestoreNow('users', targetUserId, updated);
     logAudit(user.id, 'admin', 'ADMIN_USER_EDITED', 'user', targetUserId, `Edited details for ${nextEmail}`);
     await flushFirestoreOutbox();
-    return NextResponse.json({ ok: true });
+
+    const mappedEdited = mapUserRow(updated);
+    const res = NextResponse.json({ ok: true, user: mappedEdited });
+    if (targetUserId === user.id) {
+      const nextToken = await signSessionToken({
+        userId: mappedEdited.id,
+        role: mappedEdited.role,
+        userSnapshot: mappedEdited,
+      });
+      const vaultToken = await appendAccountVaultCookie({
+        user: mappedEdited,
+        passwordHash: String(updated.password_hash || ''),
+      });
+      res.cookies.set(SESSION_COOKIE_NAME, nextToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 7,
+      });
+      res.cookies.set(ACCOUNT_VAULT_COOKIE, vaultToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    }
+    return res;
   }
 
   // ========== CATALOG, CATEGORIES, BANNERS & COUPONS ==========

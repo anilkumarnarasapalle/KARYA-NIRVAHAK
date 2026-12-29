@@ -255,7 +255,7 @@ export function Navbar() {
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
             <span className="text-amber-200/95 hidden md:inline-flex items-center gap-1.5 font-semibold">
               <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              {platformSettings.platformName} • Verified Event Rentals, Function Halls, Catering &amp; Photo Studios
+              {platformSettings.platformName} • Support: {platformSettings.supportPhone}
             </span>
             <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-wrap">
               <div

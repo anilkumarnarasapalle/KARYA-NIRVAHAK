@@ -149,12 +149,44 @@ export async function syncRowToFirestoreNow(
   row: Record<string, unknown>
 ): Promise<boolean> {
   try {
-    const ok = await setDocRest(table, rowId, serializeRowForFirestore(table, row), 3200);
+    const ok = await setDocRest(table, rowId, serializeRowForFirestore(table, row), 4500);
     if (ok) {
+      try {
+        const db = getDb();
+        db.prepare('DELETE FROM _firestore_outbox WHERE table_name = ? AND row_id = ?').run(
+          table,
+          rowId
+        );
+      } catch {
+        // non-fatal
+      }
       global.__firestoreLastSyncAt = new Date().toISOString();
       global.__firestoreLastPullMs = Date.now();
     }
     return ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function syncSingleDocFromFirestore(
+  table: SyncTableName,
+  docId: string,
+  timeoutMs = 3500
+): Promise<boolean> {
+  try {
+    const db = getDb();
+    const pendingForDoc = (
+      db
+        .prepare('SELECT COUNT(*) AS c FROM _firestore_outbox WHERE table_name = ? AND row_id = ?')
+        .get(table, docId) as { c: number }
+    ).c;
+    if (pendingForDoc > 0) return false;
+
+    const { exists, data } = await getDocRest(table, docId, timeoutMs);
+    if (!exists || !data) return false;
+    upsertSqliteQuiet(table, { id: docId, ...data });
+    return true;
   } catch {
     return false;
   }
@@ -180,14 +212,7 @@ export async function deleteDocFromFirestoreNow(
  * Hydrates a specific user from Cloud Firestore into local SQLite on cold serverless instances.
  */
 export async function syncUserFromFirestoreById(userId: string): Promise<boolean> {
-  try {
-    const { exists, data } = await getDocRest('users', userId, 3000);
-    if (!exists || !data) return false;
-    upsertSqliteQuiet('users', { id: userId, ...data });
-    return true;
-  } catch {
-    return false;
-  }
+  return syncSingleDocFromFirestore('users', userId, 3500);
 }
 
 /**
@@ -379,12 +404,19 @@ export async function pushAllTablesToFirestore(): Promise<Record<string, number>
  */
 export async function hydrateFromFirestore(): Promise<Record<string, number>> {
   const db = getDb();
-  const snapshots = await Promise.all(
-    SYNC_TABLES.map(async (table) => ({
-      table,
-      docs: await listCollectionRest(table, 300, 4500).catch(() => []),
-    }))
-  );
+  const snapshots: Array<{ table: SyncTableName; docs: Array<{ id: string; data: Record<string, unknown> }> }> = [];
+
+  // Fetch in bounded batches of 6 so Vercel lambdas don't hit 22x parallel bursts or abort cleanly fetched tables
+  for (let i = 0; i < SYNC_TABLES.length; i += 6) {
+    const batch = SYNC_TABLES.slice(i, i + 6);
+    const batchRes = await Promise.all(
+      batch.map(async (table) => ({
+        table,
+        docs: await listCollectionRest(table, 300, 5000).catch(() => []),
+      }))
+    );
+    snapshots.push(...batchRes);
+  }
 
   const counts: Record<string, number> = {};
 
@@ -520,7 +552,7 @@ export async function ensureFirestoreBootstrapped(
   try {
     await Promise.race([
       global.__firestoreBootstrapPromise,
-      new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+      new Promise<void>((resolve) => setTimeout(resolve, 9000)),
     ]);
   } finally {
     if (!global.__firestoreBootstrapped) {

@@ -29,13 +29,7 @@ export async function GET(req: NextRequest) {
   if (token) {
     const decoded = await verifySessionToken(token);
     if (decoded?.userId) {
-      const db = getDb();
-      const pending = (
-        db.prepare('SELECT COUNT(*) AS c FROM _firestore_outbox').get() as { c: number }
-      ).c;
-      if (pending === 0) {
-        await syncUserFromFirestoreById(decoded.userId);
-      }
+      await syncUserFromFirestoreById(decoded.userId);
     }
   }
   const user = await getCurrentUser();

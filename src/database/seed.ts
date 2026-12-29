@@ -102,6 +102,10 @@ export function ensureSeeded() {
   const adminHash = bcrypt.hashSync('Anil@r240029', 10);
 
   const tx = db.transaction(() => {
+    db.prepare(
+      "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '1')"
+    ).run();
+
     // 1. Platform Administrator only (all real customers & shop owners register on app)
     db.prepare(
       `INSERT OR IGNORE INTO users (id, name, email, phone, password_hash, role, address, city, area, pincode, lat, lng, status)
@@ -174,6 +178,10 @@ export function ensureSeeded() {
     db.prepare(
       `INSERT OR IGNORE INTO audit_logs (id, actor_id, actor_role, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).run('aud_seed_1', 'usr_admin_anil', 'admin', 'SYSTEM_INIT', 'platform', 'karya-nirvahak', 'Initialized clean Karya Nirvahak platform');
+
+    db.prepare(
+      "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '0')"
+    ).run();
   });
 
   tx();
@@ -236,9 +244,13 @@ export function ensureProductionAdminAndCleanDemoData(db: ReturnType<typeof getD
     : bcrypt.hashSync('Anil@r240029', 10);
 
   const tx = db.transaction(() => {
+    db.prepare(
+      "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '1')"
+    ).run();
+
     if (existingAdmin) {
       db.prepare(
-        `UPDATE users SET role = 'admin', status = 'active' WHERE id = ?`
+        `UPDATE users SET role = 'admin', status = 'active' WHERE id = ? AND (role != 'admin' OR status != 'active')`
       ).run(existingAdmin.id);
     } else {
       db.prepare(
@@ -319,6 +331,9 @@ export function ensureProductionAdminAndCleanDemoData(db: ReturnType<typeof getD
       `UPDATE audit_logs SET actor_id = COALESCE((SELECT id FROM users WHERE lower(email) = ? LIMIT 1), 'usr_admin_anil'), details = 'Initialized clean Karya Nirvahak platform' WHERE id = 'aud_seed_1'`
     ).run(adminEmail);
     db.prepare(`DELETE FROM users WHERE id IN (${userPh})`).run(...DEMO_USER_IDS);
+    db.prepare(
+      "INSERT OR REPLACE INTO _sync_control (key, value) VALUES ('suppress_outbox', '0')"
+    ).run();
   });
 
   tx();

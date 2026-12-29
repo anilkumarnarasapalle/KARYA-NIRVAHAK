@@ -637,13 +637,25 @@ export default function AdminDashboardPage() {
         toast(String(d.error || 'Could not update admin profile.'), 'error');
         return;
       }
+      if (d.user) {
+        setMyAdminName(d.user.name);
+        setMyAdminPhone(d.user.phone);
+        setMyAdminAddress(d.user.address || '');
+        setUsers((prev) =>
+          prev.map((u) =>
+            u.id === d.user.id
+              ? { ...u, name: d.user.name, phone: d.user.phone, email: d.user.email, city: d.user.city }
+              : u
+          )
+        );
+      }
       setLocation(matchedLoc);
       await Promise.all([refreshUser(), loadAdmin(true, true)]);
       broadcastLiveSync();
       setMyCurrPass('');
       setMyNewPass('');
       setMyConfirmPass('');
-      toast('Admin profile & security details updated!', 'success');
+      toast(`Admin profile & mobile (${d.user?.phone || myAdminPhone}) saved!`, 'success');
     } finally {
       setSavingMyProfile(false);
     }
@@ -778,7 +790,7 @@ export default function AdminDashboardPage() {
           </div>
           <div className="min-w-0">
             <div className="font-black text-sm tracking-tight text-white truncate">
-              Karya Nirvahak
+              {platformSettings.platformName || 'Karya Nirvahak'}
             </div>
             <div className="text-[10px] font-black uppercase tracking-widest text-emerald-400">
               {isMainAdmin ? 'Main Admin Portal' : 'Sub-Admin Portal'}
@@ -799,6 +811,9 @@ export default function AdminDashboardPage() {
       <div className="px-4 py-3 border-b border-slate-800/80 bg-slate-900/60">
         <div className="text-xs font-bold text-white truncate">{user?.name}</div>
         <div className="text-[11px] text-emerald-400 truncate">{user?.email}</div>
+        {user?.phone && (
+          <div className="text-[11px] text-slate-300 font-mono mt-0.5 truncate">📱 {user.phone}</div>
+        )}
         <div className="mt-1 inline-block text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
           {isMainAdmin ? 'Full Access' : user?.adminTitle || 'Sub-Admin'}
         </div>
