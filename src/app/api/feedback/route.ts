@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
-import { flushFirestoreOutbox } from '@/database/firebaseSync';
+import { flushFirestoreOutbox, syncRowToFirestoreNow } from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import { hasAdminPermission } from '@/services/adminPermissions';
 import { checkRateLimit, getCurrentUser, isAdminUser, logAudit } from '@/services/auth';
@@ -173,8 +173,9 @@ export async function PATCH(req: NextRequest) {
   }
 
   logAudit(user.id, 'admin', 'ADMIN_FEEDBACK_UPDATE', 'feedback', feedbackId, `status=${status}`);
+  const updated = db.prepare('SELECT * FROM feedbacks WHERE id = ?').get(feedbackId) as Record<string, unknown>;
+  await syncRowToFirestoreNow('feedbacks', feedbackId, updated);
   await flushFirestoreOutbox();
 
-  const updated = db.prepare('SELECT * FROM feedbacks WHERE id = ?').get(feedbackId) as Record<string, unknown>;
   return NextResponse.json({ ok: true, feedback: mapFeedbackRow(updated) });
 }

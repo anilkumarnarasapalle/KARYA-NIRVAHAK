@@ -150,8 +150,21 @@ function downloadCsv(filename: string, headers: string[], rows: Array<Array<stri
 }
 
 export default function AdminDashboardPage() {
-  const { user, authLoading, logout, theme, setTheme, language, setLanguage, location, setLocation, refreshUser, toast } =
-    useApp();
+  const {
+    user,
+    authLoading,
+    logout,
+    theme,
+    setTheme,
+    language,
+    setLanguage,
+    location,
+    setLocation,
+    refreshUser,
+    refreshPlatformSettings,
+    broadcastLiveSync,
+    toast,
+  } = useApp();
 
   const isAuthorizedAdmin = isAnyAdminUser(user);
   const isMainAdmin = isMainAdminUser(user);
@@ -251,9 +264,16 @@ export default function AdminDashboardPage() {
       setMyAdminPhone(user.phone);
       setMyAdminEmail(user.email);
       setMyAdminAddress(user.address || '');
-      setMyAdminLoc(location);
+      setMyAdminLoc({
+        city: user.city || 'Tirupati',
+        area: user.area || 'Korlagunta',
+        pincode: user.pincode || '517501',
+        lat: user.lat || 13.6288,
+        lng: user.lng || 79.4192,
+        label: `${user.city || 'Tirupati'} (${user.pincode || '517501'})`,
+      });
     }
-  }, [user, location]);
+  }, [user]);
 
   const loadFirebaseStatus = useCallback(async () => {
     try {
@@ -265,14 +285,16 @@ export default function AdminDashboardPage() {
   }, []);
 
   const loadAdmin = useCallback(
-    async (silent = false) => {
+    async (silent = false, forceFresh = false) => {
       if (!isAuthorizedAdmin) {
         setLoading(false);
         return;
       }
       if (!silent) setLoading(true);
       try {
-        const res = await fetch('/api/admin/dashboard', { cache: 'no-store' });
+        const res = await fetch(`/api/admin/dashboard${forceFresh ? '?fresh=1' : ''}`, {
+          cache: 'no-store',
+        });
         if (res.ok) {
           const d = await res.json();
           setKpis(d.kpis || {});
@@ -288,7 +310,11 @@ export default function AdminDashboardPage() {
           setBanners(d.banners || []);
           setCoupons(d.coupons || []);
           setAuditLogs(d.auditLogs || []);
-          if (d.platformSettings) setPlatformSettings(d.platformSettings);
+          const activeTag = typeof document !== 'undefined' ? document.activeElement?.tagName : '';
+          const editingInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+          if (d.platformSettings && (!silent || !editingInput)) {
+            setPlatformSettings(d.platformSettings);
+          }
           setCharts(d.charts || { popularCategories: [], locationDemand: [], topShops: [], growthSeries: [] });
         }
       } finally {
@@ -339,8 +365,12 @@ export default function AdminDashboardPage() {
     });
     const d = await res.json().catch(() => ({}));
     if (res.ok) {
+      if (d.platformSettings) {
+        setPlatformSettings(d.platformSettings);
+      }
       toast(successMsg, 'success');
-      void loadAdmin(true);
+      await Promise.all([loadAdmin(true, true), refreshUser(), refreshPlatformSettings()]);
+      broadcastLiveSync();
       return true;
     } else {
       toast(String(d.error || 'Admin action failed'), 'error');
@@ -582,7 +612,6 @@ export default function AdminDashboardPage() {
       }
     }
     const matchedLoc = myAdminLoc || location;
-    setLocation(matchedLoc);
     setSavingMyProfile(true);
     try {
       const res = await fetch('/api/auth/me', {
@@ -608,12 +637,13 @@ export default function AdminDashboardPage() {
         toast(String(d.error || 'Could not update admin profile.'), 'error');
         return;
       }
-      await refreshUser();
+      setLocation(matchedLoc);
+      await Promise.all([refreshUser(), loadAdmin(true, true)]);
+      broadcastLiveSync();
       setMyCurrPass('');
       setMyNewPass('');
       setMyConfirmPass('');
       toast('Admin profile & security details updated!', 'success');
-      void loadAdmin(true);
     } finally {
       setSavingMyProfile(false);
     }
@@ -2047,7 +2077,8 @@ export default function AdminDashboardPage() {
                             });
                             if (res.ok) {
                               toast('Feedback response saved!', 'success');
-                              void loadAdmin(true);
+                              await loadAdmin(true, true);
+                              broadcastLiveSync();
                             } else {
                               toast('Failed to save feedback response', 'error');
                             }

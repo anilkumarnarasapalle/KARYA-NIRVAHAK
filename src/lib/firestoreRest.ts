@@ -1,13 +1,11 @@
-const PROJECT_ID = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'karya-nirvahak';
-const API_KEY =
-  process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';
+import { firebaseConfig } from '@/lib/firebase';
 
 function getProjectId() {
-  return process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || PROJECT_ID;
+  return process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || firebaseConfig.projectId || 'karya-nirvahak';
 }
 
 function getApiKey() {
-  return process.env.NEXT_PUBLIC_FIREBASE_API_KEY || API_KEY || '';
+  return process.env.NEXT_PUBLIC_FIREBASE_API_KEY || firebaseConfig.apiKey || '';
 }
 
 function docsBaseUrl(): string {
@@ -160,6 +158,18 @@ export async function setDocRest(
   );
   markRateLimitedIf429(res.status);
   return res.ok;
+}
+
+export async function deleteDocRest(
+  collectionName: string,
+  docId: string,
+  timeoutMs = 3500
+): Promise<boolean> {
+  if (isCoolingDown()) return false;
+  const url = `${docsBaseUrl()}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}${keyParam()}`;
+  const res = await fetchWithTimeout(url, { method: 'DELETE' }, timeoutMs);
+  markRateLimitedIf429(res.status);
+  return res.ok || res.status === 404;
 }
 
 export async function listCollectionRest(

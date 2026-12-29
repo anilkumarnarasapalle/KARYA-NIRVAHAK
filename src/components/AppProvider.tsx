@@ -3,9 +3,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { DEFAULT_PLATFORM_SETTINGS } from '@/services/adminPermissions';
 import { PRESET_LOCATIONS } from '@/services/location';
 import { getFirebaseAnalytics } from '@/lib/firebase';
-import { LanguageCode, Notification, Product, ThemeMode, User, UserLocation } from '@/types';
+import { LanguageCode, Notification, PlatformSettings, Product, ThemeMode, User, UserLocation } from '@/types';
 import { AutoTranslator } from './AutoTranslator';
 
 interface Toast {
@@ -25,6 +26,9 @@ interface AppContextValue {
   setLanguage: (lang: LanguageCode) => Promise<void>;
   theme: ThemeMode;
   setTheme: (mode: ThemeMode) => Promise<void>;
+  platformSettings: PlatformSettings;
+  refreshPlatformSettings: () => Promise<void>;
+  broadcastLiveSync: () => void;
   cartCount: number;
   refreshCart: () => Promise<void>;
   wishlistIds: string[];
@@ -62,6 +66,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [assistantHidden, setAssistantHiddenState] = useState(false);
   const [autoRefreshEnabled, setAutoRefreshEnabledState] = useState(true);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const lastRefreshMsRef = useRef<number>(Date.now());
 
@@ -126,23 +131,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshPlatformSettings = useCallback(async () => {
+    try {
+      const res = await fetch('/api/platform-settings', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.platformSettings) setPlatformSettings(data.platformSettings);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const triggerLiveRefresh = useCallback(
-    async () => {
-      const activeEl = document.activeElement?.tagName;
-      if (activeEl === 'INPUT' || activeEl === 'TEXTAREA' || activeEl === 'SELECT') {
-        return;
+    async (forceEvenIfEditing = false) => {
+      if (!forceEvenIfEditing) {
+        const activeEl = document.activeElement?.tagName;
+        if (activeEl === 'INPUT' || activeEl === 'TEXTAREA' || activeEl === 'SELECT') {
+          return;
+        }
       }
       lastRefreshMsRef.current = Date.now();
       setLastRefreshedAt(new Date().toISOString());
       window.dispatchEvent(new Event('kn-live-refresh'));
-      await refreshUser();
+      await Promise.all([refreshUser(), refreshPlatformSettings()]);
       if (user) {
         await Promise.all([refreshCart(), refreshWishlist(), refreshNotifications()]);
       }
       router.refresh();
     },
-    [refreshUser, refreshCart, refreshWishlist, refreshNotifications, router, user]
+    [refreshUser, refreshPlatformSettings, refreshCart, refreshWishlist, refreshNotifications, router, user]
   );
+
+  const broadcastLiveSync = useCallback(() => {
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('karya-nirvahak-sync');
+        ch.postMessage({ type: 'sync', ts: Date.now() });
+        ch.close();
+      }
+      localStorage.setItem('kn_sync_ping', String(Date.now()));
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new Event('kn-live-refresh'));
+    void refreshPlatformSettings();
+    void refreshUser();
+  }, [refreshPlatformSettings, refreshUser]);
 
   useEffect(() => {
     try {
@@ -164,6 +199,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     setLastRefreshedAt(new Date().toISOString());
     refreshUser();
+    void refreshPlatformSettings();
     void getFirebaseAnalytics().then(async (analytics) => {
       if (!analytics) return;
       try {
@@ -173,7 +209,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // ignore analytics block/adblock errors
       }
     });
-  }, [refreshUser]);
+  }, [refreshUser, refreshPlatformSettings]);
+
+  // Real-time cross-tab synchronization when admin/vendor updates data
+  useEffect(() => {
+    let ch: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel('karya-nirvahak-sync');
+        ch.onmessage = () => {
+          void triggerLiveRefresh(true);
+        };
+      }
+    } catch {
+      // ignore
+    }
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'kn_sync_ping') {
+        void triggerLiveRefresh(true);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      ch?.close();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [triggerLiveRefresh]);
 
   // Automatic silent backend/focus refresh (no visible UI shown to customers)
   useEffect(() => {
@@ -395,6 +456,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setLanguage,
         theme,
         setTheme,
+        platformSettings,
+        refreshPlatformSettings,
+        broadcastLiveSync,
         cartCount,
         refreshCart,
         wishlistIds,

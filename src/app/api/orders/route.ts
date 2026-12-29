@@ -6,6 +6,7 @@ import { getProductAvailabilityForRange } from '@/services/availability';
 import { getCurrentUser, logAudit } from '@/services/auth';
 import { dispatchUserNotification, NotificationDispatchInput } from '@/services/notifications';
 import { mapOrderRow } from '@/services/mappers';
+import { loadPlatformSettings } from '@/services/platformSettings';
 import { calculateRentalBreakdown, calculateStudioPackagePrice, getCateringRateForGuests } from '@/services/pricing';
 import { CateringDish, CateringTier, OrderItem, StudioAddon } from '@/types';
 import { daysBetween, generateId, safeJsonParse } from '@/utils/format';
@@ -109,6 +110,7 @@ export async function POST(req: NextRequest) {
     }
 
     const db = getDb();
+    const platformSettings = loadPlatformSettings(db);
 
     if (idempotencyKey) {
       const existingOrder = db
@@ -259,6 +261,10 @@ export async function POST(req: NextRequest) {
           setupCharge: setupTotal,
           securityDepositPerUnit: securityDepositTotal,
           paymentMethod,
+          serviceFeePercent: platformSettings.serviceFeePercent,
+          taxPercent: platformSettings.taxPercent,
+          advancePercent: platformSettings.advancePercent,
+          codHandlingFee: platformSettings.codHandlingFee,
           ...eligibleDiscount,
         });
 

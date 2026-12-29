@@ -54,6 +54,10 @@ export interface PriceBreakdownInput {
   discountPercent?: number;
   maxDiscount?: number;
   paymentMethod?: string;
+  serviceFeePercent?: number;
+  taxPercent?: number;
+  advancePercent?: number;
+  codHandlingFee?: number;
 }
 
 export interface PriceBreakdown {
@@ -76,9 +80,13 @@ export function calculateRentalBreakdown(input: PriceBreakdownInput): PriceBreak
   const deliveryCharges = Math.round(input.deliveryCharge || 0);
   const setupCharges = Math.round(input.setupCharge || 0);
   const isCod = input.paymentMethod === 'Cash on Delivery';
-  const codCharge = isCod ? COD_HANDLING_FEE : 0;
-  const serviceCharges = Math.max(50, Math.round(rentalCharges * 0.03));
-  const taxAmount = Math.round((rentalCharges + serviceCharges) * 0.05);
+  const codFee = input.codHandlingFee ?? COD_HANDLING_FEE;
+  const codCharge = isCod ? codFee : 0;
+  const serviceFeePct = input.serviceFeePercent ?? 3;
+  const taxPct = input.taxPercent ?? 5;
+  const advancePct = input.advancePercent ?? 40;
+  const serviceCharges = serviceFeePct === 0 ? 0 : Math.max(50, Math.round((rentalCharges * serviceFeePct) / 100));
+  const taxAmount = Math.round(((rentalCharges + serviceCharges) * taxPct) / 100);
 
   let discountAmount = 0;
   if (input.discountPercent && input.discountPercent > 0) {
@@ -91,12 +99,12 @@ export function calculateRentalBreakdown(input: PriceBreakdownInput): PriceBreak
   const securityDeposit = Math.round(input.securityDepositPerUnit * input.quantity);
   const rentalGrand = Math.max(0, rentalCharges + deliveryCharges + setupCharges + codCharge + serviceCharges + taxAmount - discountAmount);
   const totalAmount = rentalGrand + securityDeposit;
-  // Advance is 40% of rental+charges + 50% of security deposit (0 upfront for Cash on Delivery)
+  // Advance is advancePct% of rental+charges + 50% of security deposit (0 upfront for Cash on Delivery)
   const advanceRequired = isCod
     ? 0
     : Math.max(
         100,
-        Math.round((rentalGrand * 0.4 + securityDeposit * 0.5) / 50) * 50
+        Math.round((rentalGrand * (advancePct / 100) + securityDeposit * 0.5) / 50) * 50
       );
   const remainingAmount = Math.max(0, totalAmount - advanceRequired);
 

@@ -16,9 +16,11 @@ import {
   Sparkles,
   Store,
 } from 'lucide-react';
+import { useApp } from './AppProvider';
 
 export function PageFooter() {
   const pathname = usePathname();
+  const { platformSettings } = useApp();
   const [showFloatingTop, setShowFloatingTop] = useState(false);
 
   useEffect(() => {
@@ -61,9 +63,9 @@ export function PageFooter() {
                 className="w-9 h-9 rounded-xl object-contain keep-white-bg p-0.5 shrink-0"
               />
               <div>
-                <div className="font-extrabold text-sm tracking-tight">Karya Nirvahak</div>
+                <div className="font-extrabold text-sm tracking-tight">{platformSettings.platformName}</div>
                 <div className="text-[11px] text-slate-300">
-                  Rentals • Function Halls • Catering • Photo Studios
+                  Rentals • Function Halls • Catering • Photo Studios • {platformSettings.supportEmail} • {platformSettings.supportPhone}
                 </div>
               </div>
             </div>

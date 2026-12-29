@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
-import { flushFirestoreOutbox } from '@/database/firebaseSync';
+import { flushFirestoreOutbox, syncLatestFromFirestoreIfNeeded, syncRowToFirestoreNow } from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import { getCurrentUser, logAudit } from '@/services/auth';
 import { haversineKm, resolveLocationQuery } from '@/services/location';
 import { mapShopRow } from '@/services/mappers';
+import { loadPlatformSettings } from '@/services/platformSettings';
 import { generateId, slugify } from '@/utils/format';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   ensureSeeded();
+  await syncLatestFromFirestoreIfNeeded(5000);
   const { searchParams } = new URL(req.url);
   const lat = parseFloat(searchParams.get('lat') || '13.6288');
   const lng = parseFloat(searchParams.get('lng') || '79.4192');
@@ -170,13 +174,16 @@ export async function POST(req: NextRequest) {
     const bankIfsc = String(body.bankIfsc || '').trim().toUpperCase();
     const upiId = String(body.upiId || '').trim();
 
+    const platformSettings = loadPlatformSettings(db);
+    const autoVerified = platformSettings.autoVerifyNewShops ? 1 : 0;
+
     db.prepare(
       `INSERT INTO shops (id, owner_id, name, slug, description, logo_url, banner_url, gallery_images,
         address, city, area, pincode, lat, lng, phone, email, open_hours,
         delivery_available, delivery_base_charge, delivery_per_km, free_delivery_above,
         cancellation_policy, service_types, catering_diet_type,
         bank_account_name, bank_name, bank_account_number, bank_ifsc, upi_id, verified, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'approved')`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`
     ).run(
       shopId,
       user.id,
@@ -206,8 +213,12 @@ export async function POST(req: NextRequest) {
       bankName,
       bankAccountNumber,
       bankIfsc,
-      upiId
+      upiId,
+      autoVerified
     );
+
+    const row = db.prepare('SELECT * FROM shops WHERE id = ?').get(shopId) as Record<string, unknown>;
+    await syncRowToFirestoreNow('shops', shopId, row);
 
     // Notify admins
     const admins = db.prepare("SELECT id FROM users WHERE role = 'admin'").all() as Array<{ id: string }>;
@@ -221,7 +232,6 @@ export async function POST(req: NextRequest) {
     logAudit(user.id, 'vendor', 'SHOP_REGISTERED', 'shop', shopId, `Registered shop ${name} (auto-active)`);
     await flushFirestoreOutbox();
 
-    const row = db.prepare('SELECT * FROM shops WHERE id = ?').get(shopId) as Record<string, unknown>;
     return NextResponse.json({ shop: mapShopRow(row) }, { status: 201 });
   } catch (err) {
     console.error('Shop register error:', err);

@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
+import { syncLatestFromFirestoreIfNeeded } from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import { haversineKm } from '@/services/location';
 import { mapCategoryRow, mapProductRow, mapShopRow } from '@/services/mappers';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(req: NextRequest) {
   ensureSeeded();
+  await syncLatestFromFirestoreIfNeeded(5000);
   const { searchParams } = new URL(req.url);
   const lat = parseFloat(searchParams.get('lat') || '13.6288');
   const lng = parseFloat(searchParams.get('lng') || '79.4192');

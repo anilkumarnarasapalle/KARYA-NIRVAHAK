@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
-import { flushFirestoreOutbox, syncRowToFirestoreNow } from '@/database/firebaseSync';
+import {
+  flushFirestoreOutbox,
+  syncRowToFirestoreNow,
+  syncUserFromFirestoreById,
+} from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import {
   ACCOUNT_VAULT_COOKIE,
@@ -13,13 +17,29 @@ import {
   SESSION_COOKIE_NAME,
   signSessionToken,
   verifyPassword,
+  verifySessionToken,
 } from '@/services/auth';
 import { isValidOtpEmail, isValidOtpPhone, normalizeOtpEmail, normalizeOtpPhone } from '@/services/otp';
 
-export async function GET() {
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
   ensureSeeded();
+  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  if (token) {
+    const decoded = await verifySessionToken(token);
+    if (decoded?.userId) {
+      const db = getDb();
+      const pending = (
+        db.prepare('SELECT COUNT(*) AS c FROM _firestore_outbox').get() as { c: number }
+      ).c;
+      if (pending === 0) {
+        await syncUserFromFirestoreById(decoded.userId);
+      }
+    }
+  }
   const user = await getCurrentUser();
-  return NextResponse.json({ user });
+  return NextResponse.json({ user }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -168,7 +188,7 @@ export async function PATCH(req: NextRequest) {
   const mappedUser = mapUserRow(updated);
   await syncRowToFirestoreNow('users', user.id, updated);
   logAudit(user.id, user.role, 'USER_PROFILE_UPDATED', 'user', user.id, 'Updated account/contact details');
-  void flushFirestoreOutbox();
+  await flushFirestoreOutbox();
 
   const nextToken = await signSessionToken({
     userId: mappedUser.id,

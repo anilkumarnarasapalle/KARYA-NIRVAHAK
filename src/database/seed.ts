@@ -238,8 +238,8 @@ export function ensureProductionAdminAndCleanDemoData(db: ReturnType<typeof getD
   const tx = db.transaction(() => {
     if (existingAdmin) {
       db.prepare(
-        `UPDATE users SET name = 'Anil Kumar Narasapalle', role = 'admin', status = 'active', password_hash = ? WHERE id = ?`
-      ).run(adminHash, existingAdmin.id);
+        `UPDATE users SET role = 'admin', status = 'active' WHERE id = ?`
+      ).run(existingAdmin.id);
     } else {
       db.prepare(
         `INSERT INTO users (id, name, email, phone, password_hash, role, address, city, area, pincode, lat, lng, status)

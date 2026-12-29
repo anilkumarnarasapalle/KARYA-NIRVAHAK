@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/database/db';
-import { flushFirestoreOutbox, syncRowToFirestoreNow } from '@/database/firebaseSync';
+import {
+  deleteDocFromFirestoreNow,
+  flushFirestoreOutbox,
+  syncLatestFromFirestoreIfNeeded,
+  syncRowToFirestoreNow,
+} from '@/database/firebaseSync';
 import { ensureSeeded } from '@/database/seed';
 import { syncFirebaseAuthRest } from '@/lib/firestoreRest';
 import {
   ALL_ADMIN_PERMISSIONS,
-  DEFAULT_PLATFORM_SETTINGS,
   hasAdminPermission,
   isMainAdminUser,
   MAIN_ADMIN_EMAIL,
@@ -14,8 +18,11 @@ import { getCurrentUser, hashPassword, isAdminUser, logAudit } from '@/services/
 import { dispatchUserNotification } from '@/services/notifications';
 import { isValidOtpEmail, isValidOtpPhone, normalizeOtpEmail, normalizeOtpPhone } from '@/services/otp';
 import { mapCategoryRow, mapOrderRow, mapProductRow, mapShopRow } from '@/services/mappers';
+import { loadPlatformSettings } from '@/services/platformSettings';
 import { AdminPermission, PlatformSettings } from '@/types';
 import { generateId, safeJsonParse, slugify } from '@/utils/format';
+
+export const dynamic = 'force-dynamic';
 
 const VALID_PERMISSIONS = new Set<string>(ALL_ADMIN_PERMISSIONS.map((p) => p.key));
 
@@ -30,21 +37,10 @@ function sanitizePermissions(raw: unknown): AdminPermission[] {
   );
 }
 
-function loadPlatformSettings(db: ReturnType<typeof getDb>): PlatformSettings {
-  try {
-    const row = db
-      .prepare("SELECT setting_value FROM platform_settings WHERE id = 'main'")
-      .get() as { setting_value: string } | undefined;
-    if (!row) return DEFAULT_PLATFORM_SETTINGS;
-    const parsed = safeJsonParse<Partial<PlatformSettings>>(row.setting_value, {});
-    return { ...DEFAULT_PLATFORM_SETTINGS, ...parsed };
-  } catch {
-    return DEFAULT_PLATFORM_SETTINGS;
-  }
-}
-
-export async function GET() {
+export async function GET(req: NextRequest) {
   ensureSeeded();
+  const forceFresh = req.nextUrl.searchParams.get('fresh') === '1';
+  await syncLatestFromFirestoreIfNeeded(forceFresh ? 0 : 4000);
   const user = await getCurrentUser();
   if (!isAdminUser(user) || !user) {
     return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
@@ -161,61 +157,64 @@ export async function GET() {
     ? users.filter((u) => Boolean(u.is_sub_admin) || (u.role === 'admin' && String(u.email).toLowerCase() !== MAIN_ADMIN_EMAIL))
     : [];
 
-  return NextResponse.json({
-    users: hasAdminPermission(user, 'manage_users') || isMainAdminUser(user) ? users : [],
-    subAdmins,
-    shops: hasAdminPermission(user, 'manage_shops') ? shops : [],
-    categories: hasAdminPermission(user, 'manage_catalog') ? categories : [],
-    products: hasAdminPermission(user, 'manage_catalog') ? products : [],
-    orders: hasAdminPermission(user, 'manage_orders') ? orders : [],
-    payments: hasAdminPermission(user, 'manage_payments') ? payments : [],
-    complaints: hasAdminPermission(user, 'manage_disputes') ? complaints : [],
-    banners: hasAdminPermission(user, 'manage_catalog') ? banners : [],
-    coupons: hasAdminPermission(user, 'manage_catalog') ? coupons : [],
-    feedbacks: hasAdminPermission(user, 'manage_feedbacks') ? feedbacks : [],
-    auditLogs: hasAdminPermission(user, 'manage_audit') ? auditLogs : [],
-    platformSettings,
-    kpis: {
-      totalUsers: users.length,
-      activeUsers: users.filter((u) => u.status === 'active').length,
-      flaggedUsers: users.filter((u) => u.status === 'flagged').length,
-      subAdminsCount: users.filter((u) => Boolean(u.is_sub_admin) && u.status === 'active').length,
-      totalShops: shops.length,
-      activeShops: shops.filter((s) => s.status === 'approved' && !s.temporaryClosed).length,
-      pendingShops: shops.filter((s) => s.status === 'pending').length,
-      totalProducts: products.length,
-      totalInventoryUnits,
-      totalOrders: orders.length,
-      activeRentals: orders.filter((o) => !['Order Completed', 'Cancelled', 'Rejected'].includes(o.status)).length,
-      completedRentals: orders.filter((o) => o.status === 'Order Completed').length,
-      cancelledOrders: orders.filter((o) => o.status === 'Cancelled' || o.status === 'Rejected').length,
-      totalRevenue,
-      monthlyRevenue: Math.round(totalRevenue * 0.72),
-      avgOrderValue,
-      totalDepositsHeld,
-      openDisputes: complaints.filter((c) => (c as unknown as { status: string }).status === 'open').length,
-      newFeedbacks: feedbacks.filter((f) => (f as { status: string }).status === 'new').length,
+  return NextResponse.json(
+    {
+      users: hasAdminPermission(user, 'manage_users') || isMainAdminUser(user) ? users : [],
+      subAdmins,
+      shops: hasAdminPermission(user, 'manage_shops') ? shops : [],
+      categories: hasAdminPermission(user, 'manage_catalog') ? categories : [],
+      products: hasAdminPermission(user, 'manage_catalog') ? products : [],
+      orders: hasAdminPermission(user, 'manage_orders') ? orders : [],
+      payments: hasAdminPermission(user, 'manage_payments') ? payments : [],
+      complaints: hasAdminPermission(user, 'manage_disputes') ? complaints : [],
+      banners: hasAdminPermission(user, 'manage_catalog') ? banners : [],
+      coupons: hasAdminPermission(user, 'manage_catalog') ? coupons : [],
+      feedbacks: hasAdminPermission(user, 'manage_feedbacks') ? feedbacks : [],
+      auditLogs: hasAdminPermission(user, 'manage_audit') ? auditLogs : [],
+      platformSettings,
+      kpis: {
+        totalUsers: users.length,
+        activeUsers: users.filter((u) => u.status === 'active').length,
+        flaggedUsers: users.filter((u) => u.status === 'flagged').length,
+        subAdminsCount: users.filter((u) => Boolean(u.is_sub_admin) && u.status === 'active').length,
+        totalShops: shops.length,
+        activeShops: shops.filter((s) => s.status === 'approved' && !s.temporaryClosed).length,
+        pendingShops: shops.filter((s) => s.status === 'pending').length,
+        totalProducts: products.length,
+        totalInventoryUnits,
+        totalOrders: orders.length,
+        activeRentals: orders.filter((o) => !['Order Completed', 'Cancelled', 'Rejected'].includes(o.status)).length,
+        completedRentals: orders.filter((o) => o.status === 'Order Completed').length,
+        cancelledOrders: orders.filter((o) => o.status === 'Cancelled' || o.status === 'Rejected').length,
+        totalRevenue,
+        monthlyRevenue: Math.round(totalRevenue * 0.72),
+        avgOrderValue,
+        totalDepositsHeld,
+        openDisputes: complaints.filter((c) => (c as unknown as { status: string }).status === 'open').length,
+        newFeedbacks: feedbacks.filter((f) => (f as { status: string }).status === 'new').length,
+      },
+      charts: {
+        popularCategories,
+        locationDemand,
+        topShops: shops.slice(0, 5).map((s) => ({
+          id: s.id,
+          name: s.name,
+          city: s.city,
+          rating: s.rating,
+          reviews: s.reviewCount,
+          temporaryClosed: s.temporaryClosed,
+        })),
+        growthSeries: [
+          { month: 'Jul', users: 120, shops: 4, revenue: 98000 },
+          { month: 'Aug', users: 195, shops: 6, revenue: 145000 },
+          { month: 'Sep', users: 280, shops: 8, revenue: 210000 },
+          { month: 'Oct', users: 410, shops: 9, revenue: 315000 },
+          { month: 'Nov', users: 540 + users.length, shops: shops.length, revenue: 380000 + totalRevenue },
+        ],
+      },
     },
-    charts: {
-      popularCategories,
-      locationDemand,
-      topShops: shops.slice(0, 5).map((s) => ({
-        id: s.id,
-        name: s.name,
-        city: s.city,
-        rating: s.rating,
-        reviews: s.reviewCount,
-        temporaryClosed: s.temporaryClosed,
-      })),
-      growthSeries: [
-        { month: 'Jul', users: 120, shops: 4, revenue: 98000 },
-        { month: 'Aug', users: 195, shops: 6, revenue: 145000 },
-        { month: 'Sep', users: 280, shops: 8, revenue: 210000 },
-        { month: 'Oct', users: 410, shops: 9, revenue: 315000 },
-        { month: 'Nov', users: 540 + users.length, shops: shops.length, revenue: 380000 + totalRevenue },
-      ],
-    },
-  });
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
 }
 
 export async function PATCH(req: NextRequest) {
@@ -443,6 +442,8 @@ export async function PATCH(req: NextRequest) {
        VALUES ('main', ?, ?, datetime('now'))`
     ).run(JSON.stringify(next), user.email);
 
+    const savedRow = db.prepare("SELECT * FROM platform_settings WHERE id = 'main'").get() as Record<string, unknown>;
+    await syncRowToFirestoreNow('platform_settings', 'main', savedRow);
     logAudit(user.id, user.role, 'ADMIN_SETTINGS_SAVED', 'platform_settings', 'main', `maintenance=${next.maintenanceMode}`);
     await flushFirestoreOutbox();
     return NextResponse.json({ ok: true, platformSettings: next });
@@ -457,6 +458,8 @@ export async function PATCH(req: NextRequest) {
       const shopId = String(body.shopId || '');
       const closed = body.temporaryClosed ? 1 : 0;
       db.prepare('UPDATE shops SET temporary_closed = ? WHERE id = ?').run(closed, shopId);
+      const updatedShop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shopId) as Record<string, unknown> | undefined;
+      if (updatedShop) await syncRowToFirestoreNow('shops', shopId, updatedShop);
       logAudit(user.id, 'admin', 'ADMIN_SHOP_AVAILABILITY', 'shop', shopId, `temporaryClosed=${closed}`);
       await flushFirestoreOutbox();
       return NextResponse.json({ ok: true });
@@ -475,6 +478,8 @@ export async function PATCH(req: NextRequest) {
       featured,
       shopId
     );
+    const updatedShop = db.prepare('SELECT * FROM shops WHERE id = ?').get(shopId) as Record<string, unknown> | undefined;
+    if (updatedShop) await syncRowToFirestoreNow('shops', shopId, updatedShop);
     await dispatchUserNotification({
       userId: String(shop.owner_id),
       title: `Shop Status Updated: ${status.toUpperCase()}`,
@@ -504,6 +509,8 @@ export async function PATCH(req: NextRequest) {
     if (action === 'update_user') {
       const status = String(body.status || 'active');
       db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, targetUserId);
+      const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId) as Record<string, unknown> | undefined;
+      if (updatedUser) await syncRowToFirestoreNow('users', targetUserId, updatedUser);
       logAudit(user.id, 'admin', 'ADMIN_USER_STATUS', 'user', targetUserId, `Set status to ${status}`);
       await flushFirestoreOutbox();
       return NextResponse.json({ ok: true });
@@ -520,6 +527,7 @@ export async function PATCH(req: NextRequest) {
       db.prepare('DELETE FROM cart_items WHERE user_id = ?').run(targetUserId);
       db.prepare('DELETE FROM wishlist WHERE user_id = ?').run(targetUserId);
       db.prepare('DELETE FROM users WHERE id = ?').run(targetUserId);
+      await deleteDocFromFirestoreNow('users', targetUserId);
       logAudit(user.id, 'main_admin', 'ADMIN_USER_DELETED', 'user', targetUserId, `Deleted user ${target.email}`);
       await flushFirestoreOutbox();
       return NextResponse.json({ ok: true });
@@ -527,7 +535,11 @@ export async function PATCH(req: NextRequest) {
 
     const nextName = String(body.name ?? target.name).trim();
     const nextPhone = normalizeOtpPhone(String(body.phone ?? target.phone));
-    const nextEmail = normalizeOtpEmail(String(body.email ?? target.email));
+    const rawEmail = normalizeOtpEmail(String(body.email ?? target.email));
+    const nextEmail =
+      String(target.email).toLowerCase() === MAIN_ADMIN_EMAIL
+        ? MAIN_ADMIN_EMAIL
+        : rawEmail || `${nextPhone}@phone.karyanirvahak.in`;
     const nextCity = String(body.city ?? target.city).trim();
     const nextStatus = ['active', 'flagged', 'suspended'].includes(String(body.status))
       ? String(body.status)
@@ -584,7 +596,10 @@ export async function PATCH(req: NextRequest) {
       const productId = String(body.productId || '');
       const featured = body.featured ? 1 : 0;
       db.prepare('UPDATE products SET featured = ? WHERE id = ?').run(featured, productId);
+      const updatedProd = db.prepare('SELECT * FROM products WHERE id = ?').get(productId) as Record<string, unknown> | undefined;
+      if (updatedProd) await syncRowToFirestoreNow('products', productId, updatedProd);
       logAudit(user.id, 'admin', 'ADMIN_FEATURE_PRODUCT', 'product', productId, `featured=${featured}`);
+      await flushFirestoreOutbox();
       return NextResponse.json({ ok: true });
     }
 
@@ -592,6 +607,8 @@ export async function PATCH(req: NextRequest) {
       const productId = String(body.productId || '');
       const isAvailable = body.isAvailable ? 1 : 0;
       db.prepare('UPDATE products SET is_available = ? WHERE id = ?').run(isAvailable, productId);
+      const updatedProd = db.prepare('SELECT * FROM products WHERE id = ?').get(productId) as Record<string, unknown> | undefined;
+      if (updatedProd) await syncRowToFirestoreNow('products', productId, updatedProd);
       logAudit(user.id, 'admin', 'ADMIN_PRODUCT_AVAILABILITY', 'product', productId, `isAvailable=${isAvailable}`);
       await flushFirestoreOutbox();
       return NextResponse.json({ ok: true });
@@ -613,7 +630,10 @@ export async function PATCH(req: NextRequest) {
         description,
         `/api/artwork?title=${encodeURIComponent(name)}&sub=Event%20Category&theme=shop&icon=${encodeURIComponent(icon)}`
       );
+      const createdCat = db.prepare('SELECT * FROM categories WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+      if (createdCat) await syncRowToFirestoreNow('categories', id, createdCat);
       logAudit(user.id, 'admin', 'ADMIN_CATEGORY_ADDED', 'category', id, name);
+      await flushFirestoreOutbox();
       return NextResponse.json({ ok: true, id });
     }
 
@@ -621,6 +641,9 @@ export async function PATCH(req: NextRequest) {
       const id = String(body.bannerId || '');
       const active = body.active ? 1 : 0;
       db.prepare('UPDATE banners SET active = ? WHERE id = ?').run(active, id);
+      const updatedBan = db.prepare('SELECT * FROM banners WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+      if (updatedBan) await syncRowToFirestoreNow('banners', id, updatedBan);
+      await flushFirestoreOutbox();
       return NextResponse.json({ ok: true });
     }
 
@@ -636,7 +659,10 @@ export async function PATCH(req: NextRequest) {
         `INSERT INTO banners (id, title, subtitle, badge, cta_text, cta_link, bg_gradient, active, sort_order)
          VALUES (?, ?, ?, ?, ?, ?, 'from-indigo-700 via-blue-700 to-cyan-600', 1, 10)`
       ).run(id, title, subtitle, badge, ctaText, ctaLink);
+      const createdBan = db.prepare('SELECT * FROM banners WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+      if (createdBan) await syncRowToFirestoreNow('banners', id, createdBan);
       logAudit(user.id, 'admin', 'ADMIN_BANNER_ADDED', 'banner', id, title);
+      await flushFirestoreOutbox();
       return NextResponse.json({ ok: true, id });
     }
 
@@ -652,6 +678,8 @@ export async function PATCH(req: NextRequest) {
         `INSERT OR REPLACE INTO coupons (id, code, title, discount_percent, max_discount, min_order, active)
          VALUES (?, ?, ?, ?, ?, ?, 1)`
       ).run(id, code, title, discountPercent, maxDiscount, minOrder);
+      const createdCpn = db.prepare('SELECT * FROM coupons WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+      if (createdCpn) await syncRowToFirestoreNow('coupons', id, createdCpn);
       logAudit(user.id, 'admin', 'ADMIN_COUPON_ADDED', 'coupon', id, `${code} (${discountPercent}% off)`);
       await flushFirestoreOutbox();
       return NextResponse.json({ ok: true, id });
@@ -661,6 +689,8 @@ export async function PATCH(req: NextRequest) {
       const id = String(body.couponId || '');
       const active = body.active ? 1 : 0;
       db.prepare('UPDATE coupons SET active = ? WHERE id = ?').run(active, id);
+      const updatedCpn = db.prepare('SELECT * FROM coupons WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+      if (updatedCpn) await syncRowToFirestoreNow('coupons', id, updatedCpn);
       await flushFirestoreOutbox();
       return NextResponse.json({ ok: true });
     }
@@ -682,11 +712,16 @@ export async function PATCH(req: NextRequest) {
       `UPDATE complaints SET status = ?, resolution_note = ?, refund_adjustment = ?, updated_at = datetime('now') WHERE id = ?`
     ).run(status, resolutionNote, refundAdjustment, id);
 
+    const updatedComp = db.prepare('SELECT * FROM complaints WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (updatedComp) await syncRowToFirestoreNow('complaints', id, updatedComp);
+
     if (comp.order_id && refundAdjustment > 0) {
       db.prepare(
         `UPDATE security_deposits SET refunded_amount = refunded_amount + ?, status = 'settled', settled_at = datetime('now')
          WHERE order_id = ?`
       ).run(refundAdjustment, String(comp.order_id));
+      const updatedDep = db.prepare('SELECT * FROM security_deposits WHERE order_id = ?').get(String(comp.order_id)) as Record<string, unknown> | undefined;
+      if (updatedDep) await syncRowToFirestoreNow('security_deposits', String(updatedDep.id), updatedDep);
     }
 
     await dispatchUserNotification({
@@ -725,6 +760,8 @@ export async function PATCH(req: NextRequest) {
       JSON.stringify(tl),
       orderId
     );
+    const updatedOrd = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    if (updatedOrd) await syncRowToFirestoreNow('orders', orderId, updatedOrd);
     logAudit(user.id, 'admin', 'ADMIN_ORDER_STATUS', 'order', orderId, `${ord.order_number} -> ${status}`);
     await flushFirestoreOutbox();
     return NextResponse.json({ ok: true });

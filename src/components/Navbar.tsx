@@ -64,6 +64,7 @@ export function Navbar() {
     setLanguage,
     theme,
     setTheme,
+    platformSettings,
     cartCount,
     wishlistIds,
     compareList,
@@ -254,7 +255,7 @@ export function Navbar() {
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
             <span className="text-amber-200/95 hidden md:inline-flex items-center gap-1.5 font-semibold">
               <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              Karya Nirvahak • Verified Event Rentals, Function Halls, Catering &amp; Photo Studios
+              {platformSettings.platformName} • Verified Event Rentals, Function Halls, Catering &amp; Photo Studios
             </span>
             <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-wrap">
               <div
@@ -354,10 +355,7 @@ export function Navbar() {
               />
               <div className="leading-tight hidden sm:block">
                 <div className="font-black text-base sm:text-lg tracking-tight text-slate-900 uppercase">
-                  Karya{' '}
-                  <span className="bg-gradient-to-r from-blue-600 to-violet-600 bg-clip-text text-transparent">
-                    Nirvahak
-                  </span>
+                  {platformSettings.platformName || 'Karya Nirvahak'}
                 </div>
                 <div className="text-[10px] font-bold text-fuchsia-600 -mt-0.5 tracking-wider">
                   EVENT MARKETPLACE
@@ -670,6 +668,20 @@ export function Navbar() {
           </div>
         </div>
       </header>
+
+      {/* Live Maintenance / Global Platform Announcement Banner from Admin Settings */}
+      {platformSettings.maintenanceMode && (
+        <div className="bg-rose-600 text-white text-xs font-bold py-2 px-4 text-center flex items-center justify-center gap-2 shadow-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{platformSettings.maintenanceMessage || 'Scheduled maintenance in progress.'}</span>
+        </div>
+      )}
+      {!platformSettings.maintenanceMode && platformSettings.announcementText?.trim() && (
+        <div className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 text-slate-950 text-xs font-extrabold py-1.5 px-4 text-center flex items-center justify-center gap-2 shadow-xs">
+          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+          <span>{platformSettings.announcementText}</span>
+        </div>
+      )}
 
       {/* Top-Left Full-Functioning Navigation Menu Drawer */}
       {showLeftMenu && (

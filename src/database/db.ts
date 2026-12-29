@@ -39,6 +39,8 @@ declare global {
   var __firestoreFlushPromise: Promise<void> | undefined;
   // eslint-disable-next-line no-var
   var __firestoreLastSyncAt: string | undefined;
+  // eslint-disable-next-line no-var
+  var __firestoreLastPullMs: number | undefined;
 }
 
 function attachOutboxHooks(db: Database.Database) {

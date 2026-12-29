@@ -25,6 +25,7 @@ import {
   normalizeOtpPhone,
 } from '@/services/otp';
 import { resolveLocationQuery } from '@/services/location';
+import { loadPlatformSettings } from '@/services/platformSettings';
 import { generateId } from '@/utils/format';
 
 export async function POST(req: NextRequest) {
@@ -62,6 +63,19 @@ export async function POST(req: NextRequest) {
     const emailVerified = Boolean(email);
 
     const db = getDb();
+    const settings = loadPlatformSettings(db);
+    if (role === 'customer' && !settings.allowCustomerRegistration) {
+      return NextResponse.json(
+        { error: 'New customer registrations are temporarily paused by Admin.' },
+        { status: 403 }
+      );
+    }
+    if (role === 'vendor' && !settings.allowVendorRegistration) {
+      return NextResponse.json(
+        { error: 'New shop owner registrations are temporarily paused by Admin.' },
+        { status: 403 }
+      );
+    }
     const normalizedEmail = email || `${phone}@phone.karyanirvahak.in`;
 
     let existingPhone = db

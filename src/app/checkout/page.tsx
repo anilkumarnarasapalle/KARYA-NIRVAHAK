@@ -24,7 +24,7 @@ import { getDeliveryVerificationPin } from '@/utils/delivery';
 import { daysBetween, formatINR } from '@/utils/format';
 
 export default function CheckoutPage() {
-  const { user, location, refreshCart, refreshNotifications, toast } = useApp();
+  const { user, location, platformSettings, refreshCart, refreshNotifications, toast } = useApp();
   const [items, setItems] = useState<CartItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -131,6 +131,10 @@ export default function CheckoutPage() {
       setupCharge: sSetup,
       securityDepositPerUnit: sDeposit,
       paymentMethod: shopIdxCount === 1 ? paymentMethod : paymentMethod,
+      serviceFeePercent: platformSettings.serviceFeePercent,
+      taxPercent: platformSettings.taxPercent,
+      advancePercent: platformSettings.advancePercent,
+      codHandlingFee: platformSettings.codHandlingFee,
       discountPercent: eligible ? couponDiscount.percent : 0,
       maxDiscount: eligible ? couponDiscount.max : 0,
     });

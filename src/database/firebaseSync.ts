@@ -4,6 +4,7 @@ import { firebaseConfig } from '@/lib/firebase';
 import {
   BatchWriteOp,
   commitBatchRest,
+  deleteDocRest,
   getDocRest,
   listCollectionRest,
   queryEqualsRest,
@@ -148,7 +149,28 @@ export async function syncRowToFirestoreNow(
   row: Record<string, unknown>
 ): Promise<boolean> {
   try {
-    return await setDocRest(table, rowId, serializeRowForFirestore(table, row), 3200);
+    const ok = await setDocRest(table, rowId, serializeRowForFirestore(table, row), 3200);
+    if (ok) {
+      global.__firestoreLastSyncAt = new Date().toISOString();
+      global.__firestoreLastPullMs = Date.now();
+    }
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteDocFromFirestoreNow(
+  table: SyncTableName,
+  rowId: string
+): Promise<boolean> {
+  try {
+    const ok = await deleteDocRest(table, rowId, 3200);
+    if (ok) {
+      global.__firestoreLastSyncAt = new Date().toISOString();
+      global.__firestoreLastPullMs = Date.now();
+    }
+    return ok;
   } catch {
     return false;
   }
@@ -402,8 +424,31 @@ export async function hydrateFromFirestore(): Promise<Record<string, number>> {
   }
 
   global.__firestoreLastSyncAt = new Date().toISOString();
+  global.__firestoreLastPullMs = Date.now();
   global.__firestoreBootstrapped = true;
   return counts;
+}
+
+/**
+ * Pulls fresh state from Firestore on multi-instance serverless deployments if outbox is empty
+ * and the local cache window has elapsed.
+ */
+export async function syncLatestFromFirestoreIfNeeded(maxAgeMs = 5000): Promise<void> {
+  try {
+    const db = getDb();
+    const pending = (
+      db.prepare('SELECT COUNT(*) AS c FROM _firestore_outbox').get() as { c: number }
+    ).c;
+    if (pending > 0) {
+      await flushFirestoreOutbox();
+      return;
+    }
+    const lastPull = global.__firestoreLastPullMs || 0;
+    if (maxAgeMs > 0 && Date.now() - lastPull < maxAgeMs) return;
+    await hydrateFromFirestore();
+  } catch {
+    // Offline/non-fatal: keep serving SQLite state
+  }
 }
 
 /**
